@@ -17,8 +17,8 @@
 #include <io.h>
 #include <windows.h>
 #else
-#include <errno.h>
-#include <signal.h>
+#include <cerrno>
+#include <csignal>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <termios.h>
@@ -603,7 +603,10 @@ size_t LineEditor::TerminalWidth() const {
 #endif
   const char* cols = std::getenv("COLUMNS");
   if (cols) {
+    // Environment variable.
+    // NOLINTBEGIN(bugprone-unchecked-string-to-number-conversion,cert-err34-c)
     const int value = std::atoi(cols);
+    // NOLINTEND(bugprone-unchecked-string-to-number-conversion,cert-err34-c)
     if (value > 0)
       return static_cast<size_t>(value);
   }
@@ -628,7 +631,10 @@ size_t LineEditor::TerminalHeight() const {
 #endif
   const char* lines = std::getenv("LINES");
   if (lines) {
+    // Environment variable.
+    // NOLINTBEGIN(bugprone-unchecked-string-to-number-conversion,cert-err34-c)
     const int value = std::atoi(lines);
+    // NOLINTEND(bugprone-unchecked-string-to-number-conversion,cert-err34-c)
     if (value > 0)
       return static_cast<size_t>(value);
   }
@@ -649,8 +655,7 @@ size_t LineEditor::RenderMenu(size_t width) {
     return 0;
   const size_t n = menu_items_.size();
   const size_t visible = MenuRows();
-  if (menu_selected_ < menu_scroll_)
-    menu_scroll_ = menu_selected_;
+  menu_scroll_ = std::min(menu_selected_, menu_scroll_);
   if (menu_selected_ >= menu_scroll_ + visible)
     menu_scroll_ = menu_selected_ - visible + 1;
   if (menu_scroll_ + visible > n)
