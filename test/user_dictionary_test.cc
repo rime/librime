@@ -5,7 +5,9 @@
 #include <atomic>
 #include <thread>
 #include <type_traits>
+
 #include <gtest/gtest.h>
+
 #include <rime/common.h>
 #include <rime/algo/syllabifier.h>
 #include <rime/dict/dict_compiler.h>
