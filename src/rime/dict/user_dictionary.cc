@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+
 #include <boost/algorithm/string.hpp>
 #include <boost/scope_exit.hpp>
+
 #include <rime/common.h>
 #include <rime/language.h>
 #include <rime/schema.h>

@@ -6,6 +6,7 @@
 //
 #include <boost/algorithm/string.hpp>
 #include <cctype>
+
 #include <rime/dict/table_db.h>
 #include <rime/dict/user_db.h>
 

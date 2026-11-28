@@ -6,7 +6,9 @@
 #include <map>
 #include <optional>
 #include <random>
+
 #include <gtest/gtest.h>
+
 #include <rime/dict/level_db.h>
 
 using namespace rime;

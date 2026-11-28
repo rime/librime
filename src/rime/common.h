@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 #include <deque>
+
 #include <boost/container_hash/hash.hpp>
 #include <boost/signals2/connection.hpp>
 #include <boost/signals2/signal.hpp>

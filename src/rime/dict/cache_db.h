@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+
 #include <boost/intrusive/list.hpp>
+
 #include <rime/common.h>
 #include <rime/dict/db.h>
 
