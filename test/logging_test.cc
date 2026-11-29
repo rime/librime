@@ -20,7 +20,11 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <process.h>
+#include <windows.h>
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -37,6 +41,45 @@ int ProcessId() {
   return getpid();
 #endif
 }
+
+#ifdef _WIN32
+class ScopedWin32Handle {
+ public:
+  explicit ScopedWin32Handle(HANDLE handle) : handle_(handle) {}
+  ~ScopedWin32Handle() {
+    if (handle_ != nullptr && handle_ != INVALID_HANDLE_VALUE)
+      ::CloseHandle(handle_);
+  }
+
+  ScopedWin32Handle(const ScopedWin32Handle&) = delete;
+  ScopedWin32Handle& operator=(const ScopedWin32Handle&) = delete;
+
+  HANDLE get() const { return handle_; }
+
+ private:
+  HANDLE handle_;
+};
+
+class ScopedStderrHandle {
+ public:
+  explicit ScopedStderrHandle(HANDLE replacement)
+      : previous_(::GetStdHandle(STD_ERROR_HANDLE)),
+        replaced_(::SetStdHandle(STD_ERROR_HANDLE, replacement) != 0) {}
+  ~ScopedStderrHandle() {
+    if (replaced_)
+      ::SetStdHandle(STD_ERROR_HANDLE, previous_);
+  }
+
+  ScopedStderrHandle(const ScopedStderrHandle&) = delete;
+  ScopedStderrHandle& operator=(const ScopedStderrHandle&) = delete;
+
+  bool replaced() const { return replaced_; }
+
+ private:
+  HANDLE previous_;
+  bool replaced_;
+};
+#endif
 
 class CollectingSink : public rime::LogSink {
  public:
@@ -305,6 +348,33 @@ TEST_F(LoggingTest, VlogIsOffUntilEnabled) {
 TEST_F(LoggingTest, MirrorsErrorsToStderrWhenLoggingToFile) {
 #if !GTEST_HAS_STREAM_REDIRECTION
   GTEST_SKIP() << "stderr redirection is not supported";
+#elif defined(_WIN32)
+  // The built-in sink writes to the Win32 stderr handle, which gtest's
+  // CRT-level capture does not intercept; redirect the handle instead.
+  const fs::path capture_path = log_dir_ / "captured-stderr.txt";
+  std::string captured;
+  {
+    ScopedWin32Handle capture(
+        ::CreateFileW(capture_path.wstring().c_str(), GENERIC_WRITE,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_NE(INVALID_HANDLE_VALUE, capture.get())
+        << "failed to create stderr capture file";
+
+    {
+      ScopedStderrHandle redirect(capture.get());
+      ASSERT_TRUE(redirect.replaced()) << "failed to redirect stderr";
+
+      LOG(INFO) << "info-not-mirrored";
+      LOG(ERROR) << "error-mirrored";
+    }
+
+    ::FlushFileBuffers(capture.get());
+  }
+  captured = ReadFile(capture_path);
+
+  EXPECT_EQ(std::string::npos, captured.find("info-not-mirrored"));
+  EXPECT_NE(std::string::npos, captured.find("error-mirrored"));
 #else
   testing::internal::CaptureStderr();
   LOG(INFO) << "info-not-mirrored";
