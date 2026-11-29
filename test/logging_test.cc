@@ -137,14 +137,27 @@ class LoggingTest : public ::testing::Test {
 };
 
 TEST_F(LoggingTest, WritesSeverityThresholdFilesAndLinks) {
+  EXPECT_TRUE(LogFiles().empty());
+  for (const char* severity : {"INFO", "WARNING", "ERROR", "FATAL"}) {
+    EXPECT_FALSE(
+        fs::exists(log_dir_ / ("rime.logging.test." + std::string(severity))));
+  }
+
   LOG(INFO) << "info-message";
+  ASSERT_FALSE(LogFileFor("INFO").empty());
+  EXPECT_TRUE(LogFileFor("WARNING").empty());
+  EXPECT_TRUE(LogFileFor("ERROR").empty());
+  EXPECT_TRUE(LogFileFor("FATAL").empty());
+  EXPECT_TRUE(fs::exists(log_dir_ / "rime.logging.test.INFO"));
+  EXPECT_FALSE(fs::exists(log_dir_ / "rime.logging.test.WARNING"));
+  EXPECT_FALSE(fs::exists(log_dir_ / "rime.logging.test.ERROR"));
+  EXPECT_FALSE(fs::exists(log_dir_ / "rime.logging.test.FATAL"));
   LOG(WARNING) << "warning-message";
   LOG(ERROR) << "error-message";
   rime::ShutdownLogging();
 
   const auto files = LogFiles();
-  ASSERT_EQ(4u, files.size())
-      << "expected INFO, WARNING, ERROR and FATAL log files";
+  ASSERT_EQ(3u, files.size()) << "expected INFO, WARNING and ERROR log files";
 
   const auto info_file = LogFileFor("INFO");
   const auto warning_file = LogFileFor("WARNING");
@@ -153,12 +166,11 @@ TEST_F(LoggingTest, WritesSeverityThresholdFilesAndLinks) {
   ASSERT_FALSE(info_file.empty());
   ASSERT_FALSE(warning_file.empty());
   ASSERT_FALSE(error_file.empty());
-  ASSERT_FALSE(fatal_file.empty());
+  EXPECT_TRUE(fatal_file.empty());
 
   const std::string info = ReadFile(info_file);
   const std::string warning = ReadFile(warning_file);
   const std::string error = ReadFile(error_file);
-  const std::string fatal = ReadFile(fatal_file);
 
   // INFO receives every message.
   EXPECT_NE(std::string::npos, info.find("info-message"));
@@ -172,11 +184,6 @@ TEST_F(LoggingTest, WritesSeverityThresholdFilesAndLinks) {
   EXPECT_EQ(std::string::npos, error.find("info-message"));
   EXPECT_EQ(std::string::npos, error.find("warning-message"));
   EXPECT_NE(std::string::npos, error.find("error-message"));
-  // FATAL receives only FATAL messages.
-  EXPECT_EQ(std::string::npos, fatal.find("info-message"));
-  EXPECT_EQ(std::string::npos, fatal.find("warning-message"));
-  EXPECT_EQ(std::string::npos, fatal.find("error-message"));
-
   // spdlog's default full pattern:
   // [YYYY-MM-DD HH:MM:SS.mmm] [logger] [level] [source:line] message
   ASSERT_FALSE(info.empty());
@@ -205,7 +212,7 @@ TEST_F(LoggingTest, WritesSeverityThresholdFilesAndLinks) {
   }
 #endif
 
-  for (const char* severity : {"INFO", "WARNING", "ERROR", "FATAL"}) {
+  for (const char* severity : {"INFO", "WARNING", "ERROR"}) {
     const fs::path link =
         log_dir_ / ("rime.logging.test." + std::string(severity));
     ASSERT_TRUE(fs::exists(link));
@@ -213,6 +220,7 @@ TEST_F(LoggingTest, WritesSeverityThresholdFilesAndLinks) {
       EXPECT_EQ(LogFileFor(severity).filename(), fs::read_symlink(link));
     }
   }
+  EXPECT_FALSE(fs::exists(log_dir_ / "rime.logging.test.FATAL"));
 }
 
 TEST_F(LoggingTest, FiltersSeveritiesBelowMinLevel) {
@@ -223,7 +231,7 @@ TEST_F(LoggingTest, FiltersSeveritiesBelowMinLevel) {
   LOG(ERROR) << "kept-error";
   rime::ShutdownLogging();
 
-  for (const char* severity : {"INFO", "WARNING", "ERROR", "FATAL"}) {
+  for (const char* severity : {"INFO", "WARNING", "ERROR"}) {
     const auto file = LogFileFor(severity);
     ASSERT_FALSE(file.empty()) << severity;
     const std::string content = ReadFile(file);
@@ -236,8 +244,7 @@ TEST_F(LoggingTest, FiltersSeveritiesBelowMinLevel) {
             ReadFile(LogFileFor("WARNING")).find("kept-error"));
   EXPECT_NE(std::string::npos,
             ReadFile(LogFileFor("ERROR")).find("kept-error"));
-  EXPECT_EQ(std::string::npos,
-            ReadFile(LogFileFor("FATAL")).find("kept-error"));
+  EXPECT_TRUE(LogFileFor("FATAL").empty());
 }
 
 TEST_F(LoggingTest, LogIfDoesNotEvaluateDisabledBranch) {
