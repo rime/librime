@@ -24,7 +24,8 @@
 #include <utility>
 #include <vector>
 
-#include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/details/file_helper.h>
+#include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 #ifdef __ANDROID__
@@ -165,11 +166,6 @@ std::vector<fs::path> CandidateDirectories(const char* log_dir) {
   return unique_directories;
 }
 
-struct LogFileSink {
-  std::string file_name;
-  std::shared_ptr<spdlog::sinks::basic_file_sink_mt> sink;
-};
-
 struct SeverityFileSpec {
   const char* name;
   spdlog::level::level_enum level;
@@ -191,32 +187,19 @@ bool EnsureLogDirectory(const fs::path& directory) {
                  ToUtf8(directory).c_str(), ec.message().c_str());
     return false;
   }
-  return true;
-}
 
-LogFileSink CreateFileSink(const fs::path& directory,
-                           const std::string& app_name,
-                           const std::string& date,
-                           const std::string& pid,
-                           const char* severity_name) {
-  LogFileSink result;
-  result.file_name =
-      app_name + "." + date + "." + pid + "." + severity_name + ".log";
-  const auto file_path = directory / ToPath(result.file_name);
-  std::error_code ec;
-  try {
-    result.sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-        file_path.string(), false);
-    fs::permissions(file_path, fs::perms::owner_read | fs::perms::owner_write,
-                    fs::perm_options::replace, ec);
-  } catch (const spdlog::spdlog_ex& ex) {
-    std::fprintf(stderr, "Rime: failed to open log file %s: %s\n",
-                 ToUtf8(file_path).c_str(), ex.what());
-  } catch (const std::exception& ex) {
-    std::fprintf(stderr, "Rime: failed to open log file %s: %s\n",
-                 ToUtf8(file_path).c_str(), ex.what());
+  // Files are created lazily, so verify writability up front; otherwise a
+  // read-only candidate directory would prevent falling back to the next one.
+  const auto probe = directory / ToPath(".rime-log-probe." + CurrentPid());
+  std::FILE* file = std::fopen(ToUtf8(probe).c_str(), "ab");
+  if (file == nullptr) {
+    std::fprintf(stderr, "Rime: log directory %s is not writable.\n",
+                 ToUtf8(directory).c_str());
+    return false;
   }
-  return result;
+  std::fclose(file);
+  fs::remove(probe, ec);
+  return true;
 }
 
 void RefreshSymlink(const fs::path& directory,
@@ -243,6 +226,72 @@ void RefreshSymlink(const fs::path& directory,
   }
 }
 
+class LazyFileSink final : public spdlog::sinks::base_sink<std::mutex> {
+ public:
+  LazyFileSink(const fs::path& directory,
+               const std::string& app_name,
+               const std::string& date,
+               const std::string& pid,
+               const char* severity)
+      : directory_(directory),
+        file_name_(app_name + "." + date + "." + pid + "." + severity + ".log"),
+        file_path_(directory / ToPath(file_name_)),
+        app_name_(app_name),
+        severity_(severity) {}
+
+ protected:
+  // base_sink already holds the sink mutex and file_helper does no locking, so
+  // each message is written under exactly one lock.
+  void sink_it_(const spdlog::details::log_msg& msg) override {
+    if (!EnsureOpen())
+      return;
+    spdlog::memory_buf_t formatted;
+    formatter_->format(msg, formatted);
+    file_.write(formatted);
+  }
+
+  void flush_() override {
+    if (open_)
+      file_.flush();
+  }
+
+ private:
+  bool EnsureOpen() {
+    if (open_)
+      return true;
+    if (failed_)
+      return false;
+    try {
+      file_.open(file_path_.string(), false);
+      std::error_code ec;
+      fs::permissions(file_path_,
+                      fs::perms::owner_read | fs::perms::owner_write,
+                      fs::perm_options::replace, ec);
+      open_ = true;
+      RefreshSymlink(directory_, app_name_, severity_, file_name_);
+      return true;
+    } catch (const std::exception& ex) {
+      failed_ = true;
+      std::fprintf(stderr, "Rime: failed to open log file %s: %s\n",
+                   ToUtf8(file_path_).c_str(), ex.what());
+    } catch (...) {
+      failed_ = true;
+      std::fprintf(stderr, "Rime: failed to open log file %s.\n",
+                   ToUtf8(file_path_).c_str());
+    }
+    return false;
+  }
+
+  fs::path directory_;
+  std::string file_name_;
+  fs::path file_path_;
+  std::string app_name_;
+  std::string severity_;
+  spdlog::details::file_helper file_;
+  bool open_ = false;
+  bool failed_ = false;
+};
+
 std::shared_ptr<spdlog::logger> BuildLogger(const char* app_name,
                                             int min_log_level,
                                             const char* log_dir,
@@ -265,27 +314,13 @@ std::shared_ptr<spdlog::logger> BuildLogger(const char* app_name,
       if (!EnsureLogDirectory(directory))
         continue;
 
-      std::vector<LogFileSink> log_files;
-      bool opened_all = true;
       for (const auto& spec : kSeverityFiles) {
-        auto log_file = CreateFileSink(directory, normalized_app_name, date,
-                                       pid, spec.name);
-        if (!log_file.sink) {
-          opened_all = false;
-          break;
-        }
-        log_files.push_back(std::move(log_file));
-      }
-      if (!opened_all)
-        continue;
-
-      for (std::size_t i = 0; i < log_files.size(); ++i) {
         // A message is written to its own severity file and to every
         // lower-severity file, just like glog's LogToAllLogfiles().
-        log_files[i].sink->set_level(kSeverityFiles[i].level);
-        sinks.push_back(log_files[i].sink);
-        RefreshSymlink(directory, normalized_app_name, kSeverityFiles[i].name,
-                       log_files[i].file_name);
+        auto sink = std::make_shared<LazyFileSink>(
+            directory, normalized_app_name, date, pid, spec.name);
+        sink->set_level(spec.level);
+        sinks.push_back(std::move(sink));
       }
       file_logging = true;
       break;
