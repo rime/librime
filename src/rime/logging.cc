@@ -32,6 +32,13 @@
 #endif
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <process.h>
 #else
 #include <unistd.h>
@@ -300,14 +307,42 @@ std::string FormatLine(const std::string& app_name,
 void WriteStderr(LogSeverity severity, const std::string& line) {
 #ifdef _WIN32
   static_cast<void>(severity);
-  std::fwrite(line.data(), 1, line.size(), stderr);
-  std::fputc('\n', stderr);
+  // Write to the process-wide stderr handle rather than the CRT descriptor:
+  // librime may be loaded with a different C runtime than its host, and the
+  // handle is what a host or launcher redirects.
+  std::string text = line;
+  text.push_back('\n');
+  HANDLE handle = ::GetStdHandle(STD_ERROR_HANDLE);
+  if (handle == nullptr || handle == INVALID_HANDLE_VALUE) {
+    std::fwrite(text.data(), 1, text.size(), stderr);
+    std::fflush(stderr);
+    return;
+  }
+  DWORD mode = 0;
+  if (::GetConsoleMode(handle, &mode)) {
+    const int length = ::MultiByteToWideChar(
+        CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (length > 0) {
+      std::wstring wide(static_cast<std::wstring::size_type>(length), L'\0');
+      ::MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                            static_cast<int>(text.size()), wide.data(), length);
+      DWORD written = 0;
+      ::WriteConsoleW(handle, wide.data(), static_cast<DWORD>(wide.size()),
+                      &written, nullptr);
+      return;
+    }
+  }
+  // A pipe or a file takes the UTF-8 bytes the rest of librime uses.
+  DWORD written = 0;
+  ::WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written,
+              nullptr);
 #else
   if (::isatty(STDERR_FILENO)) {
     std::fprintf(stderr, "%s%s\x1b[0m\n", LevelColor(severity), line.c_str());
   } else {
     std::fprintf(stderr, "%s\n", line.c_str());
   }
+  std::fflush(stderr);
 #endif
 }
 
@@ -687,9 +722,15 @@ void LogMessageToSink(LogSeverity severity,
       }
     }
   } else {
-    std::fprintf(stderr, "%c %s:%d] %s\n", LevelChar(severity), source_file,
-                 line, message.c_str());
-    std::fflush(stderr);
+    std::string output;
+    output += LevelChar(severity);
+    output += ' ';
+    output += source_file;
+    output += ':';
+    output += std::to_string(line);
+    output += "] ";
+    output += message;
+    WriteStderr(severity, output);
   }
 
   if (severity == LogSeverity::Fatal && IsAbortOnFatal())
