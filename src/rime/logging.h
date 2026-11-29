@@ -20,10 +20,10 @@
 //
 // Logging behavior:
 //   * Four per-severity files per process, mode 0600:
-//       <app>.<YYYYmmdd>.<pid>.INFO.log
-//       <app>.<YYYYmmdd>.<pid>.WARNING.log
-//       <app>.<YYYYmmdd>.<pid>.ERROR.log
-//       <app>.<YYYYmmdd>.<pid>.FATAL.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.INFO.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.WARNING.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.ERROR.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.FATAL.log
 //     As in glog, a message is written to its own severity file and to every
 //     lower-severity file: INFO receives all messages, WARNING receives
 //     WARNING and above, ERROR receives ERROR and above, and FATAL receives

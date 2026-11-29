@@ -116,7 +116,7 @@ fs::path ToPath(const std::string& utf8_path) {
 #endif
 }
 
-std::string CurrentDate() {
+std::string CurrentTimestamp() {
   std::time_t now = std::time(nullptr);
   std::tm tm = {};
 #ifdef _WIN32
@@ -124,8 +124,8 @@ std::string CurrentDate() {
 #else
   localtime_r(&now, &tm);
 #endif
-  char buffer[16] = {};
-  std::strftime(buffer, sizeof(buffer), "%Y%m%d", &tm);
+  char buffer[32] = {};
+  std::strftime(buffer, sizeof(buffer), "%Y%m%d-%H%M%S", &tm);
   return buffer;
 }
 
@@ -230,11 +230,12 @@ class LazyFileSink final : public spdlog::sinks::base_sink<std::mutex> {
  public:
   LazyFileSink(const fs::path& directory,
                const std::string& app_name,
-               const std::string& date,
+               const std::string& timestamp,
                const std::string& pid,
                const char* severity)
       : directory_(directory),
-        file_name_(app_name + "." + date + "." + pid + "." + severity + ".log"),
+        file_name_(app_name + "." + timestamp + "." + pid + "." + severity +
+                   ".log"),
         file_path_(directory / ToPath(file_name_)),
         app_name_(app_name),
         severity_(severity) {}
@@ -308,7 +309,7 @@ std::shared_ptr<spdlog::logger> BuildLogger(const char* app_name,
       dirs->push_back(ToUtf8(directory));
     }
 
-    const std::string date = CurrentDate();
+    const std::string timestamp = CurrentTimestamp();
     const std::string pid = CurrentPid();
     for (const auto& directory : directories) {
       if (!EnsureLogDirectory(directory))
@@ -318,7 +319,7 @@ std::shared_ptr<spdlog::logger> BuildLogger(const char* app_name,
         // A message is written to its own severity file and to every
         // lower-severity file, just like glog's LogToAllLogfiles().
         auto sink = std::make_shared<LazyFileSink>(
-            directory, normalized_app_name, date, pid, spec.name);
+            directory, normalized_app_name, timestamp, pid, spec.name);
         sink->set_level(spec.level);
         sinks.push_back(std::move(sink));
       }

@@ -202,6 +202,11 @@ TEST_F(LoggingTest, WritesSeverityThresholdFilesAndLinks) {
     const std::string name = file.filename().string();
     EXPECT_EQ(0u, name.find("rime.logging.test."));
     EXPECT_EQ(".log", name.substr(name.size() - 4));
+    // <app>.<YYYYmmdd-HHMMSS>.<pid>.<severity>.log
+    const std::string timestamp_and_pid =
+        name.substr(std::string("rime.logging.test.").size());
+    EXPECT_EQ(8u, timestamp_and_pid.find('-'));
+    EXPECT_EQ(15u, timestamp_and_pid.find('.'));
   }
 
 #ifndef _WIN32
