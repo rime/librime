@@ -29,7 +29,7 @@ option(BUILD_DATA "Build data for Rime" OFF)
 option(BUILD_SAMPLE "Build sample Rime plugin" OFF)
 option(BUILD_TEST "Build and run tests" ON)
 option(BUILD_SEPARATE_LIBS "Build separate rime-* libraries" OFF)
-option(ENABLE_LOGGING "Enable logging with spdlog library" ON)
+option(ENABLE_LOGGING "Enable the built-in logging facade" ON)
 option(ALSO_LOG_TO_STDERR "Log to stderr as well as log file" OFF)
 option(ENABLE_ASAN "Enable Address Sanitizer (Unix Only)" OFF)
 option(INSTALL_PRIVATE_HEADERS "Install private headers (usually needed for externally built Rime plugins)" OFF)
@@ -131,36 +131,6 @@ if(ENABLE_LOGGING)
 endif()
 
 find_package(Threads REQUIRED)
-
-if(ENABLE_LOGGING)
-  # Always use the bundled, pinned spdlog so that the library is linked
-  # statically and no new runtime dependency is introduced.
-  if(NOT TARGET spdlog::spdlog)
-    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/deps/spdlog/CMakeLists.txt")
-      message(FATAL_ERROR
-        "Bundled spdlog is required for static linking. "
-        "Initialize it with: git submodule update --init deps/spdlog")
-    endif()
-
-    set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-    set(SPDLOG_BUILD_PIC ON CACHE BOOL "" FORCE)
-    set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
-    set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(SPDLOG_INSTALL OFF CACHE BOOL "" FORCE)
-    set(SPDLOG_FMT_EXTERNAL OFF CACHE BOOL "" FORCE)
-
-    # SPDLOG_BUILD_SHARED is not enough when the parent project builds
-    # shared libraries: spdlog also looks at BUILD_SHARED_LIBS.
-    set(_rime_build_shared_libs ${BUILD_SHARED_LIBS})
-    set(BUILD_SHARED_LIBS OFF)
-    add_subdirectory(deps/spdlog EXCLUDE_FROM_ALL)
-    set(BUILD_SHARED_LIBS ${_rime_build_shared_libs})
-  endif()
-
-  if(NOT TARGET spdlog::spdlog)
-    message(FATAL_ERROR "spdlog target not found")
-  endif()
-endif()
 
 if(NOT ENABLE_THREADING)
   add_compile_definitions(RIME_NO_THREADING)
