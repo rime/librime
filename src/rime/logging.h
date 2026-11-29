@@ -15,10 +15,14 @@
 #include <string>
 #include <vector>
 
+#include "log_sink.h"
+
 // This header implements the subset of glog's logging surface that librime
-// uses, backed by spdlog.
+// uses on top of the log facade declared in log_sink.h.  Messages are
+// assembled here and dispatched to the active LogSink; librime does not
+// depend on a particular logging library.
 //
-// Logging behavior:
+// Built-in sink behavior (the default without SetLogSink()):
 //   * Four per-severity files per process, mode 0600:
 //       <app>.<YYYYmmdd-HHMMSS>.<pid>.INFO.log
 //       <app>.<YYYYmmdd-HHMMSS>.<pid>.WARNING.log
@@ -31,7 +35,7 @@
 //   * Each file and link is created when the first matching message is logged.
 //   * <app>.INFO, <app>.WARNING, <app>.ERROR and <app>.FATAL link to the
 //     corresponding current file.
-//   * Lines use spdlog's default full pattern, e.g.
+//   * Lines look like
 //       [2026-10-23 12:34:56.123] [app] [info] [file.cc:42] message
 //   * With a log file open, ERROR and FATAL messages are mirrored to stderr
 //     (glog's default --stderrthreshold).  INFO and WARNING go to stderr only
@@ -39,8 +43,6 @@
 //     ALSO_LOG_TO_STDERR is enabled at build time.
 //   * VLOG is disabled unless SetVlogLevel() is called.
 namespace rime {
-
-enum class LogSeverity { Info, Warning, Error, Fatal };
 
 // A log message is assembled with operator<< and written to the logging
 // backend in the destructor, so that LOG(INFO) << ... stays source-compatible
