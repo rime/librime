@@ -8,9 +8,10 @@
 #define RIME_DB_H_
 
 #include <atomic>
-#include <rime_api.h>
+
 #include <rime/common.h>
 #include <rime/component.h>
+#include <rime_api.h>
 
 namespace rime {
 

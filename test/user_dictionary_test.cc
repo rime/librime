@@ -8,8 +8,8 @@
 
 #include <gtest/gtest.h>
 
-#include <rime/common.h>
 #include <rime/algo/syllabifier.h>
+#include <rime/common.h>
 #include <rime/dict/dict_compiler.h>
 #include <rime/dict/dictionary.h>
 #include <rime/dict/level_db.h>
