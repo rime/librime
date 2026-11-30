@@ -31,6 +31,7 @@ static bool rime_table_entry_parser(const Tsv& row,
       const double kS = 1e8;
       v.dee = (v.commits + 1) / kS;
     } catch (...) {
+      LOG(WARNING) << "invalid commit count: " << row[2];
     }
   }
   *value = v.Pack();

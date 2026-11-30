@@ -2,6 +2,7 @@
 // Copyright RIME Developers
 // Distributed under the BSD License
 //
+#include <random>
 #include <sstream>
 #include <rime/common.h>
 #include <rime/gear/opencc.h>
@@ -13,6 +14,10 @@
 #include <opencc/DictEntry.hpp>
 
 namespace rime {
+
+namespace {
+thread_local std::mt19937 rng(std::random_device{}());
+}  // namespace
 
 Opencc::Opencc(const path& config_path)
     : initialized_(false), config_path_(config_path) {}
@@ -43,7 +48,7 @@ bool Opencc::ConvertWord(const string& text, vector<string>* forms) {
       converter_->GetConversionChain()->GetConversions();
   vector<string> original_words{text};
   bool matched = false;
-  for (auto conversion : conversions) {
+  for (const auto& conversion : conversions) {
     opencc::DictPtr dict = conversion->GetDict();
     if (dict == nullptr) {
       return false;
@@ -96,7 +101,7 @@ bool Opencc::ConvertWord(const string& text, vector<string>* forms) {
     return false;
   }
   *forms = std::move(original_words);
-  return forms->size() > 0;
+  return !forms->empty();
 }
 
 bool Opencc::RandomConvertText(const string& text, string* simplified) {
@@ -106,7 +111,7 @@ bool Opencc::RandomConvertText(const string& text, string* simplified) {
   const list<opencc::ConversionPtr> conversions =
       converter_->GetConversionChain()->GetConversions();
   const char* phrase = text.c_str();
-  for (auto conversion : conversions) {
+  for (const auto& conversion : conversions) {
     opencc::DictPtr dict = conversion->GetDict();
     if (dict == nullptr) {
       return false;
@@ -121,8 +126,16 @@ bool Opencc::RandomConvertText(const string& text, string* simplified) {
         buffer << opencc::UTF8Util::FromSubstr(pstr, matched_length);
       } else {
         matched_length = matched.Get()->KeyLength();
-        size_t i = rand() % (matched.Get()->NumValues());
-        buffer << matched.Get()->Values().at(i);
+        const size_t num_values = matched.Get()->NumValues();
+        if (num_values == 0) {
+          // An entry without values is an identity conversion in OpenCC.
+          buffer << opencc::UTF8Util::FromSubstr(pstr, matched_length);
+        } else {
+          // Non-cryptographic choice.
+          std::uniform_int_distribution<size_t> pick(0, num_values - 1);
+          size_t i = pick(rng);
+          buffer << matched.Get()->Values().at(i);
+        }
       }
       pstr += matched_length;
     }

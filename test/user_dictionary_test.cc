@@ -5,6 +5,7 @@
 // Regression tests for UserDictionary cache path.
 //
 #include <gtest/gtest.h>
+#include <memory>
 #include <rime/common.h>
 #include <rime/algo/syllabifier.h>
 #include <rime/dict/dictionary.h>
@@ -38,9 +39,10 @@ static an<Dictionary> sys_dict;
 static void BuildSysDict() {
   if (sys_dict)
     return;
-  sys_dict.reset(new Dictionary("dictionary_test", {},
-                                {New<Table>(path{"dictionary_test.table.bin"})},
-                                New<Prism>(path{"dictionary_test.prism.bin"})));
+  sys_dict = std::make_shared<Dictionary>(
+      "dictionary_test", std::vector<string>{},
+      std::vector<of<Table>>{New<Table>(path{"dictionary_test.table.bin"})},
+      New<Prism>(path{"dictionary_test.prism.bin"}));
   sys_dict->Remove();
   DictCompiler dc(sys_dict.get());
   ASSERT_TRUE(dc.Compile(path()));

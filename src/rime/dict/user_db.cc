@@ -179,6 +179,7 @@ static TickCount get_tick_count(Db* db) {
     try {
       return std::stoul(tick);
     } catch (...) {
+      LOG(WARNING) << "invalid tick value: " << tick;
     }
   }
   return 1;
@@ -200,6 +201,7 @@ bool UserDbMerger::MetaPut(const string& key, const string& value) {
       their_tick_ = std::stoul(value);
       max_tick_ = (std::max)(our_tick_, their_tick_);
     } catch (...) {
+      LOG(WARNING) << "invalid tick value: " << value;
     }
   }
   return true;
@@ -245,7 +247,7 @@ void UserDbMerger::CloseMerge() {
 
 UserDbImporter::UserDbImporter(Db* db) : db_(db) {}
 
-bool UserDbImporter::MetaPut(const string&, const string&) {
+bool UserDbImporter::MetaPut(const string& /*key*/, const string& /*value*/) {
   return true;
 }
 

@@ -4,9 +4,10 @@
  *
  * 2011-08-29 GONG Chen <chen.sst@gmail.com>
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <rime_api.h>
 #include <string>
 #include <vector>
@@ -15,6 +16,17 @@
 #include "line_editor.h"
 
 namespace {
+
+// Returns -1 for anything that is not a valid, non-negative index.
+// Callers must check for -1: the API takes size_t, so a negative value would
+// be converted to a huge index instead of being reported as invalid.
+int ParseIndex(const char* text) {
+  char* end = nullptr;
+  long value = std::strtol(text, &end, 10);
+  if (end == text || *end != '\0' || value < 0 || value > INT_MAX)
+    return -1;
+  return static_cast<int>(value);
+}
 
 std::string FormatStatusHeader(const RimeStatus& status) {
   std::string header = "schema: ";
@@ -86,7 +98,7 @@ void AddOptionCompletion(const std::string& option,
 void AppendOptionCompletions(RimeApi* rime,
                              const char* schema_id,
                              std::vector<LineCompletion>* completions) {
-  RimeConfig config = {0};
+  RimeConfig config = {nullptr};
   if (!rime->schema_open(schema_id, &config))
     return;
 
@@ -237,7 +249,8 @@ bool execute_special_command(const char* line, RimeSessionId session_id) {
   const char* kSelectCandidateCommand = "select candidate ";
   command_length = strlen(kSelectCandidateCommand);
   if (!strncmp(line, kSelectCandidateCommand, command_length)) {
-    int index = atoi(line + command_length);
+    // CLI input.
+    int index = ParseIndex(line + command_length);
     if (index > 0 &&
         rime->select_candidate_on_current_page(session_id, index - 1)) {
       print(session_id);
@@ -281,8 +294,10 @@ bool execute_special_command(const char* line, RimeSessionId session_id) {
   command_length = strlen(kDeleteCandidateOnCurrentPage);
   if (!strncmp(line, kDeleteCandidateOnCurrentPage, command_length)) {
     const char* index_str = line + command_length;
-    int index = atoi(index_str);
-    if (!rime->delete_candidate_on_current_page(session_id, index)) {
+    // CLI input.
+    int index = ParseIndex(index_str);
+    if (index < 0 ||
+        !rime->delete_candidate_on_current_page(session_id, index)) {
       fprintf(stderr, "failed to delete\n");
     }
     return true;
@@ -291,8 +306,9 @@ bool execute_special_command(const char* line, RimeSessionId session_id) {
   command_length = strlen(kDeleteCandidate);
   if (!strncmp(line, kDeleteCandidate, command_length)) {
     const char* index_str = line + command_length;
-    int index = atoi(index_str);
-    if (!rime->delete_candidate(session_id, index)) {
+    // CLI input.
+    int index = ParseIndex(index_str);
+    if (index < 0 || !rime->delete_candidate(session_id, index)) {
       fprintf(stderr, "failed to delete\n");
     }
     return true;
@@ -300,7 +316,7 @@ bool execute_special_command(const char* line, RimeSessionId session_id) {
   return false;
 }
 
-void on_message(void*,
+void on_message(void* /*context_object*/,
                 RimeSessionId session_id,
                 const char* message_type,
                 const char* message_value) {
@@ -327,7 +343,7 @@ RimeSessionId ensure_session(RimeApi* rime) {
   return id;
 }
 
-int main(int, char*[]) {
+int main(int /*argc*/, char* /*argv*/[]) {
   unsigned int codepage = SetConsoleOutputCodePage();
   RimeApi* rime = rime_get_api();
 
@@ -335,11 +351,11 @@ int main(int, char*[]) {
   traits.app_name = "rime.console";
   rime->setup(&traits);
 
-  rime->set_notification_handler(&on_message, NULL);
+  rime->set_notification_handler(&on_message, nullptr);
 
   fprintf(stderr, "initializing...\n");
 reload:
-  rime->initialize(NULL);
+  rime->initialize(nullptr);
   Bool full_check = True;
   if (rime->start_maintenance(full_check))
     rime->join_maintenance_thread();

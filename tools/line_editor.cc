@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,8 +18,8 @@
 #include <io.h>
 #include <windows.h>
 #else
-#include <errno.h>
-#include <signal.h>
+#include <cerrno>
+#include <csignal>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <termios.h>
@@ -585,6 +586,14 @@ int LineEditor::ReadCharTimeout(int timeout_ms) {
 #endif
 }
 
+static int PositiveEnvInt(const char* text, int fallback) {
+  char* end = nullptr;
+  long value = std::strtol(text, &end, 10);
+  if (end == text || *end != '\0' || value <= 0 || value > INT_MAX)
+    return fallback;
+  return static_cast<int>(value);
+}
+
 size_t LineEditor::TerminalWidth() const {
 #ifdef _WIN32
   if (win_console_output_) {
@@ -602,11 +611,8 @@ size_t LineEditor::TerminalWidth() const {
     return ws.ws_col;
 #endif
   const char* cols = std::getenv("COLUMNS");
-  if (cols) {
-    const int value = std::atoi(cols);
-    if (value > 0)
-      return static_cast<size_t>(value);
-  }
+  if (cols)
+    return static_cast<size_t>(PositiveEnvInt(cols, 80));
   return 80;
 }
 
@@ -627,11 +633,8 @@ size_t LineEditor::TerminalHeight() const {
     return ws.ws_row;
 #endif
   const char* lines = std::getenv("LINES");
-  if (lines) {
-    const int value = std::atoi(lines);
-    if (value > 0)
-      return static_cast<size_t>(value);
-  }
+  if (lines)
+    return static_cast<size_t>(PositiveEnvInt(lines, 24));
   return 24;
 }
 
@@ -649,8 +652,7 @@ size_t LineEditor::RenderMenu(size_t width) {
     return 0;
   const size_t n = menu_items_.size();
   const size_t visible = MenuRows();
-  if (menu_selected_ < menu_scroll_)
-    menu_scroll_ = menu_selected_;
+  menu_scroll_ = std::min(menu_selected_, menu_scroll_);
   if (menu_selected_ >= menu_scroll_ + visible)
     menu_scroll_ = menu_selected_ - visible + 1;
   if (menu_scroll_ + visible > n)

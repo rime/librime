@@ -4,7 +4,7 @@
 //
 // 2014-03-31 Chongyu Zhu <i@lembacon.com>
 //
-#include <stdint.h>  // for uint32_t
+#include <cstdint>  // for uint32_t
 #include <utf8.h>
 #include <rime/candidate.h>
 #include <rime/common.h>
@@ -99,7 +99,7 @@ CharsetFilter::CharsetFilter(const Ticket& ticket)
     : Filter(ticket), TagMatching(ticket) {}
 
 an<Translation> CharsetFilter::Apply(an<Translation> translation,
-                                     CandidateList*) {
+                                     CandidateList* /*candidates*/) {
   bool default_ns = name_space_.empty() || name_space_ == "filter";
   if (default_ns && !engine_->context()->get_option("extended_charset")) {
     return New<CharsetFilterTranslation>(translation);
