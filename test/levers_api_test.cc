@@ -20,7 +20,7 @@ constexpr const char* kConfigFile = "customize_bool_test.custom.yaml";
 // can later be read back with GetBool().
 TEST(RimeLeversApiTest, CustomizeBoolPersistsBoolean) {
   namespace fs = std::filesystem;
-  (void)fs::remove(kConfigFile);
+  fs::remove(kConfigFile);
 
   RimeApi* rime = rime_get_api();
   ASSERT_NE(rime, nullptr);
@@ -45,5 +45,5 @@ TEST(RimeLeversApiTest, CustomizeBoolPersistsBoolean) {
   ASSERT_TRUE(config.GetBool("patch/test_bool", &value));
   EXPECT_TRUE(value);
 
-  (void)fs::remove(kConfigFile);
+  fs::remove(kConfigFile);
 }
