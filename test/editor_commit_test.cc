@@ -40,8 +40,9 @@ class CommitTestTranslator : public Translator {
 
 struct CommitEvent {
   string commit_text;
-  // selected candidates left in the composition, which Memory would learn.
-  vector<string> composition;
+  // the composition as "input=>selected candidate" per segment: what is left
+  // in it is what Memory would learn.
+  string composition;
 };
 
 class EditorCommitTest : public ::testing::Test {
@@ -59,12 +60,9 @@ class EditorCommitTest : public ::testing::Test {
     engine_->ApplySchema(engine_->schema());
 
     engine_->context()->commit_notifier().connect([this](Context* ctx) {
-      CommitEvent event{ctx->GetCommitText(), {}};
-      for (const auto& seg : ctx->composition()) {
-        if (auto cand = seg.GetSelectedCandidate())
-          event.composition.push_back(cand->text());
-      }
-      commits_.push_back(event);
+      // GetDebugText() is exported from the DLL; Segment's methods are not.
+      commits_.push_back(
+          {ctx->GetCommitText(), ctx->composition().GetDebugText()});
     });
     engine_->sink().connect(
         [this](const string& text) { sink_.push_back(text); });
@@ -117,8 +115,9 @@ TEST_F(EditorCommitTest, ScriptTextKeepsOnlySelectedSegments) {
 
   ASSERT_EQ(commits_.size(), 1u);
   EXPECT_EQ(commits_[0].commit_text, "text:nipreedit:hao");
-  // the highlighted but unselected "text:hao" is not to be memorized.
-  EXPECT_EQ(commits_[0].composition, vector<string>{"text:ni"});
+  // the highlighted but unselected "text:hao" is not to be memorized; the
+  // trailing empty segment has no candidate.
+  EXPECT_EQ(commits_[0].composition, "{abc}ni=>text:ni|");
   EXPECT_EQ(sink_, vector<string>{"text:nipreedit:hao"});
   EXPECT_FALSE(engine_->context()->IsComposing());
 }
