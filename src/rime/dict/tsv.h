@@ -7,8 +7,8 @@
 #ifndef RIME_TSV_H_
 #define RIME_TSV_H_
 
-#include <string_view>
 #include <rime/common.h>
+#include <string_view>
 
 namespace rime {
 

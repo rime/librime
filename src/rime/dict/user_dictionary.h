@@ -8,11 +8,12 @@
 #define RIME_USER_DICTIONARY_H_
 
 #include <time.h>
-#include <rime_api.h>
+
 #include <rime/common.h>
 #include <rime/component.h>
 #include <rime/dict/user_db.h>
 #include <rime/dict/vocabulary.h>
+#include <rime_api.h>
 
 namespace rime {
 

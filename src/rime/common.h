@@ -9,6 +9,7 @@
 
 #include <rime/build_config.h>
 
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <list>
@@ -19,7 +20,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <deque>
 
 #include <boost/container_hash/hash.hpp>
 #include <boost/signals2/connection.hpp>
