@@ -290,3 +290,88 @@ TEST_F(RimeTableTest, QueryWithSyllableGraph) {
   EXPECT_STREQ("lia", Text(result[4].front()).c_str());
   EXPECT_FALSE(result[4].front().Next());
 }
+
+TEST_F(RimeTableTest, QueryWithAmbiguousSpellingsPreservesOrderAndScores) {
+  rime::Table table(rime::path{"table_graph_intersection_test.bin"});
+  table.Remove();
+  rime::Syllabary syll;
+  rime::Vocabulary voc;
+  PrepareSampleVocabulary(syll, voc);
+  auto& children = *voc[1].next_level;
+  rime::Code first_code;
+  first_code.push_back(1);
+  first_code.push_back(2);
+  children[2].entries.push_back({"yi-er", first_code, 1.0});
+  auto second_code = first_code;
+  second_code.back() = 4;
+  children[4].entries.push_back({"yi-si", second_code, 1.0});
+  ASSERT_TRUE(table.Build(syll, voc, total_num_entries + 2));
+  ASSERT_TRUE(table.Save());
+  ASSERT_TRUE(table.Load());
+
+  // Exercise traversal of both indices, including two ways to reach the same
+  // position with the same code.
+  for (bool wide : {false, true}) {
+    SCOPED_TRACE(wide);
+    rime::SyllableGraph graph;
+    graph.input_length = graph.interpreted_length = 9;
+    auto add_edge = [&](size_t start, size_t end, rime::SyllableId id,
+                        double credibility,
+                        rime::SpellingType type = rime::kNormalSpelling) {
+      auto& edge = graph.edges[start][end][id];
+      edge.end_pos = end;
+      edge.credibility = credibility;
+      edge.type = type;
+      graph.indices[start][id].push_back(&edge);
+    };
+    add_edge(0, 2, 1, -0.25);
+    add_edge(2, 4, 2, -0.5);
+    add_edge(2, 5, 2, -1.0, rime::kAbbreviation);
+    add_edge(2, 4, 4, -0.25);
+    add_edge(4, 7, 3, -0.125);
+    add_edge(5, 7, 3, -0.125);
+    add_edge(7, 9, 4, 0.0);
+    if (wide) {
+      add_edge(2, 4, 0, 0.0);
+      add_edge(2, 4, 3, 0.0);
+      add_edge(4, 7, 0, 0.0);
+      add_edge(5, 7, 0, 0.0);
+    }
+
+    rime::TableQueryResult result;
+    ASSERT_TRUE(table.Query(graph, 0, &result));
+    ASSERT_EQ(4, result.size());
+    const auto& bigrams = result.at(4);
+    ASSERT_EQ(2, bigrams.size());
+    EXPECT_EQ("yi-er", table.GetEntryText(*bigrams[0].entry()));
+    EXPECT_EQ("yi-si", table.GetEntryText(*bigrams[1].entry()));
+
+    auto& phrases = result.at(7);
+    ASSERT_EQ(4, phrases.size());
+    for (size_t i = 0; i < phrases.size(); ++i) {
+      const bool tail = i >= 2;
+      auto& phrase = phrases[i];
+      EXPECT_EQ(tail ? "yi-er-san-si" : "yi-er-san",
+                table.GetEntryText(*phrase.entry()));
+      const rime::vector<rime::SyllableId> expected_code{1, 2, 3};
+      EXPECT_EQ(expected_code,
+                static_cast<const rime::vector<rime::SyllableId>&>(
+                    phrase.index_code()));
+      EXPECT_DOUBLE_EQ(i % 2 ? -1.375 : -0.875, phrase.credibility());
+      EXPECT_DOUBLE_EQ(i % 2 ? 4.0 : 7.0, phrase.quality_len());
+      if (tail) {
+        ASSERT_NE(nullptr, phrase.extra_code());
+        ASSERT_EQ(1, phrase.extra_code()->size);
+        EXPECT_EQ(4, phrase.extra_code()->at[0]);
+        ASSERT_TRUE(phrase.Next());
+        ASSERT_NE(nullptr, phrase.extra_code());
+        ASSERT_EQ(2, phrase.extra_code()->size);
+        EXPECT_EQ(2, phrase.extra_code()->at[0]);
+        EXPECT_EQ(1, phrase.extra_code()->at[1]);
+      } else {
+        EXPECT_EQ(nullptr, phrase.extra_code());
+      }
+    }
+  }
+  table.Remove();
+}

@@ -103,36 +103,50 @@ bool TableQuery::Advance(SyllableId syllable_id,
                          double credibility,
                          double quality_len,
                          size_t last_pos) {
-  if (!Walk(syllable_id)) {
+  auto* next = FindNext(syllable_id);
+  if (!next) {
     return false;
   }
-  ++level_;
-  index_code_.push_back(syllable_id);
-  credibility_.push_back(credibility_sum() + credibility);
-  quality_len_.push_back(quality_len_sum() + quality_len);
-  last_pos_.push_back(last_pos);
+  AdvanceTo(*next, syllable_id, credibility, quality_len, last_pos);
   return true;
+}
+
+void TableQuery::AdvanceTo(table::PhraseIndex& next,
+                           SyllableId syllable_id,
+                           double credibility,
+                           double quality_len,
+                           size_t last_pos) {
+  if (level_ == 0)
+    lv2_index_ = &next.trunk();
+  else if (level_ == 1)
+    lv3_index_ = &next.trunk();
+  else
+    lv4_index_ = &next.tail();
+  index_code_[level_] = syllable_id;
+  credibility_[level_] = credibility_sum() + credibility;
+  quality_len_[level_] = quality_len_sum() + quality_len;
+  last_pos_[level_] = last_pos;
+  ++level_;
 }
 
 bool TableQuery::Backdate() {
   if (level_ == 0)
     return false;
   --level_;
-  if (index_code_.size() > level_) {
-    index_code_.pop_back();
-    credibility_.pop_back();
-    quality_len_.pop_back();
-    last_pos_.pop_back();
-  }
   return true;
 }
 
 void TableQuery::Reset() {
   level_ = 0;
-  index_code_.clear();
-  credibility_.clear();
-  quality_len_.clear();
-  last_pos_.clear();
+}
+
+Code TableQuery::IndexCode(SyllableId next) const {
+  Code code;
+  code.reserve(level_ + (next >= 0));
+  code.insert(code.end(), index_code_.begin(), index_code_.begin() + level_);
+  if (next >= 0)
+    code.push_back(next);
+  return code;
 }
 
 inline static bool node_less(const table::TrunkIndexNode& a,
@@ -149,42 +163,20 @@ static table::TrunkIndexNode* find_node(table::TrunkIndexNode* first,
   return it == last || key < it->key ? last : it;
 }
 
-bool TableQuery::Walk(SyllableId syllable_id) {
+table::PhraseIndex* TableQuery::FindNext(SyllableId syllable_id) const {
   if (level_ == 0) {
     if (!lv1_index_ || syllable_id < 0 ||
         syllable_id >= static_cast<SyllableId>(lv1_index_->size))
-      return false;
-    auto node = &lv1_index_->at[syllable_id];
-    if (!node->next_level)
-      return false;
-    lv2_index_ = &node->next_level->trunk();
-  } else if (level_ == 1) {
-    if (!lv2_index_)
-      return false;
-    auto node = find_node(lv2_index_->begin(), lv2_index_->end(), syllable_id);
-    if (node == lv2_index_->end())
-      return false;
-    if (!node->next_level)
-      return false;
-    lv3_index_ = &node->next_level->trunk();
-  } else if (level_ == 2) {
-    if (!lv3_index_)
-      return false;
-    auto node = find_node(lv3_index_->begin(), lv3_index_->end(), syllable_id);
-    if (node == lv3_index_->end())
-      return false;
-    if (!node->next_level)
-      return false;
-    lv4_index_ = &node->next_level->tail();
-  } else {
-    return false;
+      return nullptr;
+    return lv1_index_->at[syllable_id].next_level.get();
   }
-  return true;
-}
-
-inline static Code add_syllable(Code code, SyllableId syllable_id) {
-  code.push_back(syllable_id);
-  return code;
+  if (level_ >= Code::kIndexCodeMaxLength)
+    return nullptr;
+  auto* index = level_ == 1 ? lv2_index_ : lv3_index_;
+  if (!index)
+    return nullptr;
+  const auto* node = find_node(index->begin(), index->end(), syllable_id);
+  return node == index->end() ? nullptr : node->next_level.get();
 }
 
 TableAccessor TableQuery::Access(SyllableId syllable_id,
@@ -197,8 +189,8 @@ TableAccessor TableQuery::Access(SyllableId syllable_id,
         syllable_id >= static_cast<SyllableId>(lv1_index_->size))
       return TableAccessor();
     auto node = &lv1_index_->at[syllable_id];
-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
-                         credibility, quality_len);
+    return TableAccessor(IndexCode(syllable_id), &node->entries, credibility,
+                         quality_len);
   } else if (level_ == 1 || level_ == 2) {
     auto index = (level_ == 1) ? lv2_index_ : lv3_index_;
     if (!index)
@@ -206,12 +198,12 @@ TableAccessor TableQuery::Access(SyllableId syllable_id,
     auto node = find_node(index->begin(), index->end(), syllable_id);
     if (node == index->end())
       return TableAccessor();
-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
-                         credibility, quality_len);
+    return TableAccessor(IndexCode(syllable_id), &node->entries, credibility,
+                         quality_len);
   } else if (level_ == 3) {
     if (!lv4_index_)
       return TableAccessor();
-    return TableAccessor(index_code_, lv4_index_, credibility, quality_len);
+    return TableAccessor(IndexCode(), lv4_index_, credibility, quality_len);
   }
   return TableAccessor();
 }
@@ -662,7 +654,7 @@ bool Table::Query(const SyllableGraph& syll_graph,
   q.push({start_pos, initial_state});
   while (!q.empty()) {
     size_t current_pos = q.front().first;
-    TableQuery query(q.front().second);
+    TableQuery query = q.front().second;
     q.pop();
     auto index = syll_graph.indices.find(current_pos);
     if (index == syll_graph.indices.end()) {
@@ -675,37 +667,70 @@ bool Table::Query(const SyllableGraph& syll_graph,
       }
       continue;
     }
-    for (const auto& spellings : index->second) {
-      SyllableId syll_id = spellings.first;
-      for (auto props : spellings.second) {
-        size_t end_pos = props->end_pos;
-
+    auto visit = [&](SyllableId id, const SpellingPropertiesList& spellings,
+                     const List<table::Entry>& entries,
+                     table::PhraseIndex* next_index) {
+      const bool has_entries = entries.size && entries.at;
+      if (!has_entries && !next_index)
+        return;
+      for (const auto* props : spellings) {
+        const auto end_pos = props->end_pos;
         double penalty = 0.0;
         if (false) {
-          size_t last_pos = query.last_pos();
+          const auto last_pos = query.last_pos();
           if (props->ambiguous_source_positions.count(last_pos)) {
             penalty = kPenaltyForAmbiguousSyllable;
             DLOG(INFO) << "conditional penalty applied: ambiguous path ["
                        << last_pos << ", " << end_pos << ")";
           }
         }
-        double next_credibility = props->credibility + penalty;
-
-        // 全碼匹配長度積分
-        bool is_normal_spelling = props->type == kNormalSpelling;
-        double delta_quality_len =
-            (is_normal_spelling ? 1.0 : 0.0) * (end_pos - current_pos);
-        TableAccessor accessor =
-            query.Access(syll_id, next_credibility, delta_quality_len);
-        if (!accessor.exhausted()) {
-          (*result)[end_pos].push_back(accessor);
+        const double credibility = props->credibility + penalty;
+        const double quality_len =
+            props->type == kNormalSpelling ? end_pos - current_pos : 0.0;
+        if (has_entries) {
+          TableAccessor accessor(query.IndexCode(id), &entries,
+                                 query.credibility_sum() + credibility,
+                                 query.quality_len_sum() + quality_len);
+          (*result)[end_pos].push_back(std::move(accessor));
         }
-        if (end_pos < syll_graph.interpreted_length &&
-            query.Advance(syll_id, next_credibility, delta_quality_len,
-                          current_pos)) {
-          q.push({end_pos, query});
-          query.Backdate();
-        }
+        if (!next_index || end_pos >= syll_graph.interpreted_length)
+          continue;
+        query.AdvanceTo(*next_index, id, credibility, quality_len, current_pos);
+        q.push({end_pos, query});
+        query.Backdate();
+      }
+    };
+    // Visit the intersection in ascending syllable ID order.
+    const auto& spellings = index->second;
+    if (query.level() == 0) {
+      for (const auto& [id, options] : spellings) {
+        if (id < 0 || static_cast<size_t>(id) >= index_->size)
+          continue;
+        const auto& node = index_->at[id];
+        visit(id, options, node.entries, node.next_level.get());
+      }
+      continue;
+    }
+    auto* trunk = query.level() == 1 ? query.lv2_index_ : query.lv3_index_;
+    if (!trunk)
+      continue;
+    if (trunk->size < spellings.size()) {
+      for (const auto& node : *trunk) {
+        auto spelling = spellings.find(node.key);
+        if (spelling != spellings.end())
+          visit(node.key, spelling->second, node.entries,
+                node.next_level.get());
+      }
+    } else {
+      auto* node = trunk->begin();
+      for (const auto& [id, options] : spellings) {
+        node = std::lower_bound(
+            node, trunk->end(), id,
+            [](const auto& child, auto key) { return child.key < key; });
+        if (node == trunk->end())
+          break;
+        if (node->key == id)
+          visit(id, options, node->entries, node->next_level.get());
       }
     }
   }
