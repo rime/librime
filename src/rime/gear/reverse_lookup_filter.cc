@@ -56,7 +56,7 @@ void ReverseLookupFilter::Initialize() {
       // Read weights from the same deployed dictionary as the reverse DB.
       if (auto dict_component = Dictionary::Require("dictionary")) {
         weight_dict_.reset(dict_component->Create(ticket));
-        if (weight_dict_ && !weight_dict_->Load())
+        if (weight_dict_ && !weight_dict_->LoadTables())
           weight_dict_.reset();
       }
     }
@@ -69,7 +69,7 @@ void ReverseLookupFilter::Initialize() {
 }
 
 an<Translation> ReverseLookupFilter::Apply(an<Translation> translation,
-                                           CandidateList* candidates) {
+                                           CandidateList*) {
   if (!initialized_) {
     Initialize();
   }

@@ -20,15 +20,15 @@
 //
 // Logging behavior:
 //   * Four per-severity files per process, mode 0600:
-//       <app>.<YYYYmmdd>.<pid>.INFO.log
-//       <app>.<YYYYmmdd>.<pid>.WARNING.log
-//       <app>.<YYYYmmdd>.<pid>.ERROR.log
-//       <app>.<YYYYmmdd>.<pid>.FATAL.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.INFO.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.WARNING.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.ERROR.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.FATAL.log
 //     As in glog, a message is written to its own severity file and to every
 //     lower-severity file: INFO receives all messages, WARNING receives
 //     WARNING and above, ERROR receives ERROR and above, and FATAL receives
 //     only FATAL messages.
-//   * All four files and links are created when logging is initialized.
+//   * Each file and link is created when the first matching message is logged.
 //   * <app>.INFO, <app>.WARNING, <app>.ERROR and <app>.FATAL link to the
 //     corresponding current file.
 //   * Lines use spdlog's default full pattern, e.g.

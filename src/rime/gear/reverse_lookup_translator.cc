@@ -80,7 +80,7 @@ an<Candidate> ReverseLookupTranslation::Peek() {
 }
 
 int ReverseLookupTranslation::Compare(an<Translation> other,
-                                      const CandidateList& candidates) {
+                                      const CandidateList&) {
   if (!other || other->exhausted())
     return -1;
   if (exhausted())
@@ -141,12 +141,11 @@ void ReverseLookupTranslator::Initialize() {
   config->GetString(name_space_ + "/target", &rev_target);
   Ticket rev_ticket(engine_, rev_target);
   rev_dict_.reset(rev_component->Create(rev_ticket));
-  if (rev_dict_) {
-    rev_dict_->Load();
+  if (rev_dict_ && rev_dict_->Load()) {
     // Use target dictionary weights, not the reverse-query source dictionary.
     if (auto dict_component = Dictionary::Require("dictionary")) {
       rev_weight_dict_.reset(dict_component->Create(rev_ticket));
-      if (rev_weight_dict_ && !rev_weight_dict_->Load())
+      if (rev_weight_dict_ && !rev_weight_dict_->LoadTables())
         rev_weight_dict_.reset();
     }
   }

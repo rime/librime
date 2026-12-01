@@ -39,8 +39,8 @@ Follow the instructions to build librime on platforms other than Linux:
 Build dependencies
 ---
   - compiler with C++17 support
-  - cmake>=3.12
-  - libboost>=1.74
+  - cmake>=3.25
+  - libboost>=1.83
   - libleveldb
   - libmarisa
   - libopencc>=1.0.2
