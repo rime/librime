@@ -189,21 +189,25 @@ bool LazyTableTranslation::FetchMoreUserPhrases() {
 bool LazyTableTranslation::FetchMoreTableEntries() {
   if (!dict_ || limit_ == 0)
     return false;
-  size_t previous_entry_count = iter_.entry_count();
-  DLOG(INFO) << "fetching more table entries: limit = " << limit_
-             << ", count = " << previous_entry_count;
-  DictEntryIterator more;
-  if (dict_->LookupWords(&more, input_, true, limit_, blacklist_) < limit_) {
-    DLOG(INFO) << "all table entries obtained.";
-    limit_ = 0;  // no more try
-  } else {
-    limit_ *= kExpandingFactor;
-  }
-  if (more.entry_count() > previous_entry_count) {
-    more.Skip(previous_entry_count);
-    iter_ = std::move(more);
-  }
-  return true;
+  do {
+    const size_t previous_entry_count = iter_.entry_count();
+    DLOG(INFO) << "fetching more table entries: limit = " << limit_
+               << ", count = " << previous_entry_count;
+    DictEntryIterator more;
+    if (dict_->LookupWords(&more, input_, true, limit_) < limit_) {
+      DLOG(INFO) << "all table entries obtained.";
+      limit_ = 0;
+    } else {
+      limit_ *= kExpandingFactor;
+    }
+    if (more.entry_count() > previous_entry_count) {
+      // The prefix count refers to raw entries in Prism lookup order.
+      more.Skip(previous_entry_count);
+      more.AddBlacklist(blacklist_);
+      iter_ = std::move(more);
+    }
+  } while (iter_.exhausted() && limit_ != 0);
+  return !iter_.exhausted();
 }
 
 // TableTranslator

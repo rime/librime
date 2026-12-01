@@ -5,6 +5,8 @@
 // 2011-07-05 GONG Chen <chen.sst@gmail.com>
 //
 #include <gtest/gtest.h>
+#include <fstream>
+#include <rime_api.h>
 #include <rime/common.h>
 #include <rime/algo/encoder.h>
 #include <rime/algo/syllabifier.h>
@@ -208,6 +210,62 @@ TEST_F(RimeDictionaryTest, TableLookupWithExclude) {
   size_t keys = dict_->LookupWords(&iter, input, true, 100, &blacklist);
   EXPECT_EQ(keys, 1);
   EXPECT_TRUE(iter.exhausted());
+}
+
+TEST(TableCompletion, SkipsPreviousBatchBeforeExcludingCandidates) {
+  const rime::path dict_file{"predictive_batch_test.dict.yaml"};
+  const rime::path schema_file{"predictive_batch_test.schema.yaml"};
+  std::ofstream(dict_file.c_str())
+      << "---\nname: predictive_batch_test\nversion: '1'\n...\n"
+      << "first\tpa\t100\nblocked\tpb\t1000\n"
+      << "c\tpc\t1\nd\tpd\t1\ne\tpe\t1\nf\tpf\t1\n"
+      << "g\tpg\t1\nh\tph\t1\ni\tpi\t1\nj\tpj\t1\n"
+      << "second\tpk\t20\nalso-blocked\tpl\t500\nthird\tpm\t10\n";
+  std::ofstream(schema_file.c_str()) << R"yaml(schema:
+  schema_id: predictive_batch_test
+  name: Predictive batch test
+engine:
+  processors: [speller]
+  segmentors: [abc_segmentor]
+  translators: [table_translator]
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyz
+translator:
+  dictionary: predictive_batch_test
+  enable_user_dict: false
+  enable_sentence: false
+  dictionary_exclude: [blocked, also-blocked]
+)yaml";
+
+  rime::Dictionary dict(
+      "predictive_batch_test", {},
+      {rime::New<rime::Table>(rime::path{"predictive_batch_test.table.bin"})},
+      rime::New<rime::Prism>(rime::path{"predictive_batch_test.prism.bin"}));
+  dict.Remove();
+  rime::DictCompiler compiler(&dict);
+  ASSERT_TRUE(compiler.Compile(rime::path{}));
+
+  auto* api = rime_get_api();
+  auto session = api->create_session();
+  ASSERT_NE(0, session);
+  EXPECT_TRUE(api->select_schema(session, "predictive_batch_test"));
+  EXPECT_TRUE(api->process_key(session, 'p', 0));
+  rime::vector<rime::string> candidates;
+  RimeCandidateListIterator iter{};
+  if (api->candidate_list_begin(session, &iter)) {
+    while (api->candidate_list_next(&iter)) {
+      candidates.emplace_back(iter.candidate.text);
+    }
+    api->candidate_list_end(&iter);
+  }
+  api->destroy_session(session);
+  dict.Remove();
+  std::filesystem::remove(schema_file);
+  std::filesystem::remove(dict_file);
+
+  const rime::vector<rime::string> expected{
+      "first", "c", "d", "e", "f", "g", "h", "i", "j", "second", "third"};
+  EXPECT_EQ(expected, candidates);
 }
 
 TEST(CompactDictionaryTest, CompilesAndQueriesAllSingleSyllables) {

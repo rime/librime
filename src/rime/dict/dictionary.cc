@@ -205,6 +205,14 @@ void DictEntryIterator::AddFilter(DictEntryFilter filter) {
   }
 }
 
+void DictEntryIterator::AddBlacklist(const hash_set<string>* blacklist) {
+  if (blacklist && !blacklist->empty()) {
+    AddFilter([blacklist](an<DictEntry> entry) {
+      return entry && !blacklist->count(entry->text);
+    });
+  }
+}
+
 an<DictEntry> DictEntryIterator::Peek() {
   if (!entry_ && !exhausted()) {
     // Only predictive lookups rank their first candidate on demand.
@@ -375,16 +383,12 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
   auto it = collector->begin();
   while (it != collector->end()) {
     it->second.Sort();
-    if (blacklist && !blacklist->empty()) {
-      it->second.AddFilter([blacklist](an<DictEntry> entry) {
-        return entry && !blacklist->count(entry->text);
-      });
-      if (it->second.exhausted()) {
-        it = collector->erase(it);
-        continue;
-      }
+    it->second.AddBlacklist(blacklist);
+    if (it->second.exhausted()) {
+      it = collector->erase(it);
+    } else {
+      ++it;
     }
-    ++it;
   }
   if (collector->empty())
     return nullptr;
@@ -435,14 +439,10 @@ size_t Dictionary::LookupWords(DictEntryIterator* result,
       }
     }
   }
-  // Delay ranking until Peek(); lazy completion may call Skip() first.
+  // Rank the loaded candidates on first access.
   if (predictive)
     result->EnableInitialSorting();
-  if (blacklist && !blacklist->empty()) {
-    result->AddFilter([blacklist](an<DictEntry> entry) {
-      return entry && !blacklist->count(entry->text);
-    });
-  }
+  result->AddBlacklist(blacklist);
   return keys.size();
 }
 

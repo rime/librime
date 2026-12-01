@@ -36,6 +36,7 @@ class RIME_DLL DictEntryIterator : public DictEntryFilterBinder {
   void Sort();
   void EnableInitialSorting();
   void AddFilter(DictEntryFilter filter) override;
+  void AddBlacklist(const hash_set<string>* blacklist);
   an<DictEntry> Peek();
   bool Next();
   bool Skip(size_t num_entries);
