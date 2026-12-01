@@ -1,0 +1,20 @@
+# Rime dictionary
+# encoding: utf-8
+# The speller algebra in ambiguous_code_test.schema.yaml strips the ";xx"
+# suffix and the trailing digit, so all seven codes collapse into the single
+# Prism key "code" and an exact lookup builds one chunk per original code.
+# Entry text is its own weight. Reproduction for rime/librime#1294.
+---
+name: ambiguous_code_test
+version: "1"
+sort: by_weight
+use_preset_vocabulary: false
+...
+w9	code5;zx	9
+w8	code5;zx	8
+w7	code6;cv	7
+w6	code4;bn	6
+w5	code7;as	5
+w4	code3;df	4
+w3	code8;gh	3
+w2	code2;jk	2
