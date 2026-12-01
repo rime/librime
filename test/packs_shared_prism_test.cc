@@ -42,11 +42,11 @@ class RimePacksSharedPrismTest : public ::testing::Test {
     return string(header);
   }
 
-  static void WritePrimary() {
+  static void WritePrimary(const string& reading = "ni") {
     std::ofstream("pack_union_test.dict.yaml")
         << "---\nname: pack_union_test\nversion: '1.0'\nsort: by_weight\n...\n"
         << "甲\tzzz\t100\n"
-        << "你\tni\t100\n好\thao\t100\n";
+        << "你\t" << reading << "\t100\n好\thao\t100\n";
   }
 
   static void WritePack(const string& weight = "20") {
@@ -186,6 +186,25 @@ TEST_F(RimePacksSharedPrismTest, IndependentCodesWorkWithoutRebuildingBase) {
   dictionary = NewDictionary();
   ASSERT_TRUE(dictionary->Load());
   EXPECT_TRUE(LookupWords(dictionary.get(), "aab").count("独"));
+}
+
+TEST_F(RimePacksSharedPrismTest, RebuildsAutomaticPackCodesAfterBaseChanges) {
+  ASSERT_TRUE(Compile());
+  {
+    auto dictionary = NewDictionary();
+    ASSERT_TRUE(dictionary->Load());
+    EXPECT_TRUE(LookupPhrase(dictionary.get(), "nihao").count("你好"));
+  }
+
+  // Keep the pack source identical. Its cached automatic encoding must
+  // still be invalidated when the primary reverse dictionary changes.
+  WritePrimary("nyi");
+  ASSERT_TRUE(Compile());
+  auto dictionary = NewDictionary();
+  ASSERT_TRUE(dictionary->Load());
+  EXPECT_TRUE(LookupPhrase(dictionary.get(), "nyihao").count("你好"));
+  EXPECT_TRUE(LookupWords(dictionary.get(), "ni").empty());
+  EXPECT_TRUE(LookupWords(dictionary.get(), "aaa").count("新"));
 }
 
 TEST_F(RimePacksSharedPrismTest, PackCodeParticipatesInSpellingAlgebra) {

@@ -8,10 +8,11 @@
 #define RIME_CANDIDATE_H_
 
 #include <rime/common.h>
+#include <rime_api.h>
 
 namespace rime {
 
-class Candidate {
+class RIME_DLL Candidate {
  public:
   Candidate() = default;
   Candidate(const string& type, size_t start, size_t end, double quality = 0.)

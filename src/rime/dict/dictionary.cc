@@ -489,7 +489,7 @@ bool Dictionary::Load() {
     LOG(ERROR) << "Error loading prism for dictionary '" << name_ << "'.";
     return false;
   }
-  // Preserve the legacy pack behavior when loading a v5 prism.
+  // packs are optional
   for (size_t i = 1; i < tables_.size(); ++i) {
     const auto& table = tables_[i];
     if (!table->IsOpen() && table->Exists() && table->Load()) {
