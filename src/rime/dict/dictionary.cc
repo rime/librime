@@ -4,6 +4,7 @@
 //
 // 2011-07-05 GONG Chen <chen.sst@gmail.com>
 //
+#include <algorithm>
 #include <filesystem>
 #include <rime/algo/syllabifier.h>
 #include <rime/common.h>
@@ -75,6 +76,7 @@ struct QueryResult {
   // chunk holding the best entry at the front. Set by Sort() and kept by
   // FindNextEntry(); AddChunk() and Skip() reset it.
   bool is_heap = false;
+  bool sort_on_peek = false;  // enabled for predictive lookup
 };
 
 static int compare_head_entries(const Chunk& a, const Chunk& b) {
@@ -177,6 +179,10 @@ void DictEntryIterator::AddChunk(dictionary::Chunk&& chunk) {
   query_result_->is_heap = false;
 }
 
+void DictEntryIterator::EnableInitialSorting() {
+  query_result_->sort_on_peek = true;
+}
+
 void DictEntryIterator::Sort() {
   if (query_result_->is_heap)
     return;
@@ -199,8 +205,19 @@ void DictEntryIterator::AddFilter(DictEntryFilter filter) {
   }
 }
 
+void DictEntryIterator::AddBlacklist(const hash_set<string>* blacklist) {
+  if (blacklist && !blacklist->empty()) {
+    AddFilter([blacklist](an<DictEntry> entry) {
+      return entry && !blacklist->count(entry->text);
+    });
+  }
+}
+
 an<DictEntry> DictEntryIterator::Peek() {
   if (!entry_ && !exhausted()) {
+    // Only predictive lookups rank their first candidate on demand.
+    if (query_result_->sort_on_peek && !query_result_->is_heap)
+      Sort();
     // get next entry from current chunk
     const auto& chunk = query_result_->chunks[chunk_index_];
     const auto& e = chunk.entries[chunk.cursor];
@@ -269,8 +286,16 @@ bool DictEntryIterator::Next() {
 bool DictEntryIterator::Skip(size_t num_entries) {
   if (num_entries == 0)
     return true;
-  // the cached entry and the heap order are invalidated by skipping entries
+  // Skipping is defined in insertion order. Restore that order if a prior
+  // Peek() has already built the ranking heap.
   entry_.reset();
+  if (query_result_->is_heap) {
+    auto& chunks = query_result_->chunks;
+    std::sort(chunks.begin() + chunk_index_, chunks.end(),
+              [](const dictionary::Chunk& a, const dictionary::Chunk& b) {
+                return a.order < b.order;
+              });
+  }
   query_result_->is_heap = false;
   while (num_entries > 0) {
     if (exhausted())
@@ -358,16 +383,12 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
   auto it = collector->begin();
   while (it != collector->end()) {
     it->second.Sort();
-    if (blacklist && !blacklist->empty()) {
-      it->second.AddFilter([blacklist](an<DictEntry> entry) {
-        return entry && !blacklist->count(entry->text);
-      });
-      if (it->second.exhausted()) {
-        it = collector->erase(it);
-        continue;
-      }
+    it->second.AddBlacklist(blacklist);
+    if (it->second.exhausted()) {
+      it = collector->erase(it);
+    } else {
+      ++it;
     }
-    ++it;
   }
   if (collector->empty())
     return nullptr;
@@ -418,11 +439,10 @@ size_t Dictionary::LookupWords(DictEntryIterator* result,
       }
     }
   }
-  if (blacklist && !blacklist->empty()) {
-    result->AddFilter([blacklist](an<DictEntry> entry) {
-      return entry && !blacklist->count(entry->text);
-    });
-  }
+  // Rank the loaded candidates on first access.
+  if (predictive)
+    result->EnableInitialSorting();
+  result->AddBlacklist(blacklist);
   return keys.size();
 }
 
