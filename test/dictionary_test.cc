@@ -263,3 +263,73 @@ TEST(CompactDictionaryTest, CompilesAllSingleSyllablePack) {
 
   dict->Remove();
 }
+
+// The speller algebra in data/test/ambiguous_code_test.schema.yaml collapses
+// seven distinct codes into the single Prism key "code", so an exact lookup
+// builds one chunk per original code and the best entry sits in the fourth
+// chunk. Peek() has to return it before any Next() builds the heap.
+// Regression for rime/librime#1294.
+TEST(AmbiguousCodeTest, SortsBeforeFirstPeek) {
+  rime::the<rime::Dictionary> dict(new rime::Dictionary(
+      "ambiguous_code_test", {},
+      {rime::New<rime::Table>(rime::path{"ambiguous_code_test.table.bin"})},
+      rime::New<rime::Prism>(rime::path{"ambiguous_code_test.prism.bin"})));
+  dict->Remove();
+  rime::DictCompiler compiler(dict.get());
+  ASSERT_TRUE(compiler.Compile(rime::path{"ambiguous_code_test.schema.yaml"}));
+  ASSERT_TRUE(dict->Load());
+
+  // chunks are added in syllabary order, that is by the code as the first
+  // transform leaves it: w2, w4, w6, w9 then w8, w7, w5, w3
+  auto collect = [&](const rime::hash_set<rime::string>* blacklist,
+                     rime::vector<rime::string>* texts) {
+    rime::DictEntryIterator it;
+    EXPECT_EQ(1u, dict->LookupWords(&it, "code", false, 0, blacklist));
+    ASSERT_FALSE(it.exhausted());
+    EXPECT_EQ(8u, it.entry_count());
+    rime::set<rime::string> seen;
+    double prev_weight = 0.0;
+    while (!it.exhausted()) {
+      auto e = it.Peek();
+      ASSERT_TRUE(bool(e));
+      EXPECT_TRUE(seen.insert(e->text).second) << "duplicate entry " << e->text;
+      if (!texts->empty()) {
+        EXPECT_GT(prev_weight, e->weight)
+            << texts->back() << " then " << e->text;
+      }
+      prev_weight = e->weight;
+      texts->push_back(e->text);
+      it.Next();
+    }
+  };
+
+  rime::DictEntryIterator probe;
+  EXPECT_EQ(1u, dict->LookupWords(&probe, "code", false));
+  ASSERT_FALSE(probe.exhausted());
+  auto first = probe.Peek();
+  ASSERT_TRUE(bool(first));
+  EXPECT_EQ("w9", first->text);
+
+  const rime::vector<rime::string> expected{"w9", "w8", "w7", "w6",
+                                            "w5", "w4", "w3", "w2"};
+  rime::vector<rime::string> all;
+  collect(nullptr, &all);
+  EXPECT_EQ(expected, all);
+
+  // the runner-up shares a chunk with the entry that is filtered out
+  rime::hash_set<rime::string> excludes_best{"w9"};
+  rime::vector<rime::string> without_best;
+  collect(&excludes_best, &without_best);
+  EXPECT_EQ(rime::vector<rime::string>(expected.begin() + 1, expected.end()),
+            without_best);
+
+  // the filtered entry heads the first chunk, so AddFilter() has to move on
+  // through the already sorted result
+  rime::hash_set<rime::string> excludes_first_chunk{"w2"};
+  rime::vector<rime::string> without_first_chunk;
+  collect(&excludes_first_chunk, &without_first_chunk);
+  EXPECT_EQ(rime::vector<rime::string>(expected.begin(), expected.end() - 1),
+            without_first_chunk);
+
+  dict->Remove();
+}
