@@ -70,6 +70,7 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
   bool Exists() const;
   RIME_DLL bool Remove();
   RIME_DLL bool Load();
+  bool LoadTables();
 
   RIME_DLL an<DictEntryCollector> Lookup(
       const SyllableGraph& syllable_graph,
@@ -97,6 +98,9 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
   const an<Prism>& prism() const { return prism_; }
 
  private:
+  bool LoadPrimaryTable();
+  void LoadPacks();
+
   string name_;
   vector<string> packs_;
   vector<of<Table>> tables_;

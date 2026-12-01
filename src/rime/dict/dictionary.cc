@@ -456,6 +456,24 @@ bool Dictionary::Remove() {
 
 bool Dictionary::Load() {
   LOG(INFO) << "loading dictionary '" << name_ << "'.";
+  if (!LoadPrimaryTable())
+    return false;
+  if (!prism_ || (!prism_->IsOpen() && !prism_->Load())) {
+    LOG(ERROR) << "Error loading prism for dictionary '" << name_ << "'.";
+    return false;
+  }
+  LoadPacks();
+  return true;
+}
+
+bool Dictionary::LoadTables() {
+  if (!LoadPrimaryTable())
+    return false;
+  LoadPacks();
+  return true;
+}
+
+bool Dictionary::LoadPrimaryTable() {
   if (tables_.empty()) {
     LOG(ERROR) << "Cannot load dictionary '" << name_
                << "'; it contains no tables.";
@@ -466,10 +484,10 @@ bool Dictionary::Load() {
     LOG(ERROR) << "Error loading table for dictionary '" << name_ << "'.";
     return false;
   }
-  if (!prism_ || (!prism_->IsOpen() && !prism_->Load())) {
-    LOG(ERROR) << "Error loading prism for dictionary '" << name_ << "'.";
-    return false;
-  }
+  return true;
+}
+
+void Dictionary::LoadPacks() {
   // packs are optional
   for (size_t i = 1; i < tables_.size(); ++i) {
     const auto& table = tables_[i];
@@ -477,7 +495,6 @@ bool Dictionary::Load() {
       LOG(INFO) << "loaded pack: " << packs_[i - 1];
     }
   }
-  return true;
 }
 
 bool Dictionary::loaded() const {
