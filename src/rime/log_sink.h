@@ -24,9 +24,8 @@ namespace rime {
 enum class LogSeverity { Info, Warning, Error, Fatal };
 
 // Implement this interface to receive librime's log records.  Log() is called
-// from any thread.  Fatal messages are flushed and, unless disabled with
-// SetAbortOnFatal(false), followed by abort() by the facade, so a sink does not
-// need to terminate the process itself.
+// from any thread.  Fatal messages are flushed and then followed by abort() by
+// the facade, so a sink does not need to terminate the process itself.
 class LogSink {
  public:
   virtual ~LogSink() = default;
@@ -48,11 +47,6 @@ RIME_DLL void SetLogSink(std::shared_ptr<LogSink> sink);
 // The sink currently receiving records, or nullptr when logging is compiled
 // out or has not been initialized.
 RIME_DLL std::shared_ptr<LogSink> GetLogSink();
-
-// Whether a FATAL message terminates the process with abort().  Defaults to
-// true, preserving CHECK()/LOG(FATAL) semantics.
-RIME_DLL void SetAbortOnFatal(bool abort_on_fatal);
-RIME_DLL bool IsAbortOnFatal();
 
 }  // namespace rime
 

@@ -15,7 +15,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <ctime>
 #include <exception>
 #include <filesystem>
@@ -72,7 +71,6 @@ bool g_default_log_to_stderr = true;
 std::vector<std::string> g_default_directories;
 std::atomic<int> g_min_log_level{kInfoRank};
 std::atomic<int> g_vlog_level{0};
-std::atomic<bool> g_abort_on_fatal{true};
 
 int SeverityRank(LogSeverity severity) {
   return static_cast<int>(severity);
@@ -97,7 +95,7 @@ char LevelChar(LogSeverity severity) {
     case LogSeverity::Fatal:
       return 'F';
   }
-  return 'I';
+  std::abort();
 }
 
 const char* LevelName(LogSeverity severity) {
@@ -111,7 +109,7 @@ const char* LevelName(LogSeverity severity) {
     case LogSeverity::Fatal:
       return "critical";
   }
-  return "info";
+  std::abort();
 }
 
 #ifndef _WIN32
@@ -126,7 +124,7 @@ const char* LevelColor(LogSeverity severity) {
     case LogSeverity::Fatal:
       return "\x1b[1;31m";
   }
-  return "";
+  std::abort();
 }
 #endif
 
@@ -193,16 +191,10 @@ std::string CurrentPid() {
 #endif
 }
 
-const char* Basename(const char* path) {
+std::string Basename(const char* path) {
   if (path == nullptr)
     return "";
-  const char* slash = std::strrchr(path, '/');
-#ifdef _WIN32
-  const char* backslash = std::strrchr(path, '\\');
-  if (backslash != nullptr && (slash == nullptr || backslash > slash))
-    slash = backslash;
-#endif
-  return slash != nullptr ? slash + 1 : path;
+  return ToUtf8(ToPath(path).filename());
 }
 
 std::vector<fs::path> CandidateDirectories(const char* log_dir) {
@@ -549,15 +541,16 @@ std::shared_ptr<LogSink> ActiveSinkLocked() {
 
 class CallbackLogSink : public LogSink {
  public:
-  CallbackLogSink(RimeLogHandler handler, void* context)
-      : handler_(handler), context_(context) {}
+  CallbackLogSink(RimeLogHandler handler, void* user_data)
+      : handler_(handler), user_data_(user_data) {}
 
   void Log(LogSeverity severity,
            const char* file,
            int line,
            const std::string& message) override {
     if (handler_)
-      handler_(context_, ToRimeLogLevel(severity), file, line, message.c_str());
+      handler_(user_data_, ToRimeLogLevel(severity), file, line,
+               message.c_str());
   }
 
  private:
@@ -572,11 +565,11 @@ class CallbackLogSink : public LogSink {
       case LogSeverity::Fatal:
         return RIME_LOG_FATAL;
     }
-    return RIME_LOG_INFO;
+    std::abort();
   }
 
   RimeLogHandler handler_;
-  void* context_;
+  void* user_data_;
 };
 
 }  // namespace
@@ -674,14 +667,6 @@ std::shared_ptr<LogSink> GetLogSink() {
   return ActiveSinkLocked();
 }
 
-void SetAbortOnFatal(bool abort_on_fatal) {
-  g_abort_on_fatal.store(abort_on_fatal, std::memory_order_relaxed);
-}
-
-bool IsAbortOnFatal() {
-  return g_abort_on_fatal.load(std::memory_order_relaxed);
-}
-
 bool VlogIsOn(int verbose_level) {
   return verbose_level <= g_vlog_level.load(std::memory_order_relaxed);
 }
@@ -733,7 +718,7 @@ void LogMessageToSink(LogSeverity severity,
     WriteStderr(severity, output);
   }
 
-  if (severity == LogSeverity::Fatal && IsAbortOnFatal())
+  if (severity == LogSeverity::Fatal)
     std::abort();
 }
 
@@ -755,28 +740,20 @@ std::shared_ptr<LogSink> GetLogSink() {
   return nullptr;
 }
 
-void SetAbortOnFatal(bool abort_on_fatal) {
-  static_cast<void>(abort_on_fatal);
-}
-
-bool IsAbortOnFatal() {
-  return true;
-}
-
 }  // namespace rime
 
 #endif  // RIME_ENABLE_LOGGING
 
-RIME_API void RimeSetLogHandler(RimeLogHandler handler, void* context_object) {
+RIME_API void RimeSetLogHandler(RimeLogHandler handler, void* user_data) {
 #ifdef RIME_ENABLE_LOGGING
   if (handler) {
     rime::SetLogSink(
-        std::make_shared<rime::CallbackLogSink>(handler, context_object));
+        std::make_shared<rime::CallbackLogSink>(handler, user_data));
   } else {
     rime::SetLogSink(nullptr);
   }
 #else
   static_cast<void>(handler);
-  static_cast<void>(context_object);
+  static_cast<void>(user_data);
 #endif
 }

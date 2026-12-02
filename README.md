@@ -62,27 +62,6 @@ make
 sudo make install
 ```
 
-Logging
----
-librime formats its log records itself and hands them to a log facade, so it
-does not depend on a particular logging library.  By default the facade writes
-glog-style `INFO`/`WARNING`/`ERROR`/`FATAL` files next to the logs.  A host can
-route librime's records into its own logging system instead:
-
-```c
-static void on_rime_log(void* context, RimeLogLevel level,
-                        const char* file, int line, const char* message) {
-  my_logger_write(context, level, file, line, message);
-}
-
-RimeSetLogHandler(on_rime_log, my_context);
-```
-
-Passing `NULL` to `RimeSetLogHandler()` restores the built-in backend.  C++
-plugins built with private headers may implement `rime::LogSink` and call
-`rime::SetLogSink()` for the same effect, and may call
-`rime::SetAbortOnFatal(false)` to keep FATAL records from aborting the process.
-
 Packaging status
 ---
 [![Packaging status](https://repology.org/badge/vertical-allrepos/librime.svg?columns=4&minversion=1.10.0)](https://repology.org/project/librime/versions)
