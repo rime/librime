@@ -263,9 +263,9 @@ typedef enum {
  *  line the source line, and message the fully formatted message.
  *
  *  The handler may be called from any thread.  A FATAL record is followed by
- *  abort() unless the host disabled that with SetAbortOnFatal(false) in C++.
+ *  abort().
  */
-typedef void (*RimeLogHandler)(void* context_object,
+typedef void (*RimeLogHandler)(void* user_data,
                                RimeLogLevel level,
                                const char* file,
                                int line,
@@ -295,7 +295,7 @@ RIME_API RimeModule* RimeFindModule(const char* module_name);
  *  Route librime's log records to handler.  Passing NULL restores librime's
  *  built-in log backend.  May be called before RimeSetup().
  */
-RIME_API void RimeSetLogHandler(RimeLogHandler handler, void* context_object);
+RIME_API void RimeSetLogHandler(RimeLogHandler handler, void* user_data);
 
 /*! The API structure
  *  RimeApi is for rime v1.0+
@@ -557,7 +557,7 @@ typedef struct RIME_FLAVORED(rime_api_t) {
   Bool (*free_candidate_preview)(RimeCandidatePreview* preview);
 
   //! route log records to a handler; NULL restores the built-in backend
-  void (*set_log_handler)(RimeLogHandler handler, void* context_object);
+  void (*set_log_handler)(RimeLogHandler handler, void* user_data);
 } RIME_FLAVORED(RimeApi);
 
 //! API entry
