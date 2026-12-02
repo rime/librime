@@ -1,0 +1,26 @@
+---
+name: exact_sentence_test
+version: "0.1"
+sort: by_weight
+...
+亏欠	kui qian	10000
+亏钱	kui qian	9000
+亏	kui	7000
+欠	qian	6500
+欠	jian	1500
+钱	qian	6400
+了	le	10000
+我	wo	10000
+了我	le wo	10000
+你	ni	10000
+你在	ni zai	9500
+那里	na li	9000
+哪里	na li	8500
+在	zai	10000
+哪	na	9000
+那	na	9000
+里	li	9500
+你在哪里	ni zai na li	12000
+你在哪里	ni zhai na li	11000
+你在那理	ni zai na li	10000
+你再哪里	ni zai na li	9000

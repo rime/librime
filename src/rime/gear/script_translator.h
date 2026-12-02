@@ -62,6 +62,7 @@ class ScriptTranslator : public Translator,
   bool always_show_comments_ = false;
   bool enable_correction_ = false;
   bool enable_word_completion_ = false;
+  string exact_sentence_language_;
   the<Projection> canonicalizer_;
   the<Corrector> corrector_;
   the<Poet> poet_;

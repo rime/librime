@@ -257,6 +257,19 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
                                         const string& preceding_text,
                                         size_t max_sentences,
                                         double cutoff_threshold) {
+  return MakeSentences(graph, total_length, preceding_text, max_sentences,
+                       cutoff_threshold, true, {});
+}
+
+deque<an<Sentence>> Poet::MakeSentences(
+    const WordGraph& graph,
+    size_t total_length,
+    const string& preceding_text,
+    size_t max_sentences,
+    double cutoff_threshold,
+    bool keep_first,
+    const function<bool(const string&)>& match_supplement,
+    const function<bool(const Sentence&)>& accept_supplement) {
   size_t beam_width =
       max_sentences * 3;  // allow more possibilities during search
   using State = std::list<Line>;
@@ -324,11 +337,13 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
     return {};
 
   deque<an<Sentence>> results;
-  double last_weight;
+  double last_weight = found->second.front().weight;
   double acceleration = 1.0 - 1.0 / (double)max_sentences;
+  // A supplement can skip rejected paths within the existing beam. Compare
+  // it with the best path even when several better paths were rejected.
+  const size_t limit = match_supplement ? beam_width : max_sentences;
   auto iter = found->second.begin();
-  for (size_t i = 0; iter != found->second.end() && i < max_sentences;
-       ++i, ++iter) {
+  for (size_t i = 0; iter != found->second.end() && i < limit; ++i, ++iter) {
     const auto& candidate = *iter;
     double cur_weight = candidate.weight;
     if (i > 0) {
@@ -341,16 +356,33 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
       // but don't deviate too far from the first weight by accelerating
       // the cutoff threshold. cutoff_threshold becomes
       // ~0.36*cutoff_threshold after N candidates are added.
-      cutoff_threshold *= acceleration;
+      if (!match_supplement)
+        cutoff_threshold *= acceleration;
     }
-    last_weight = cur_weight;
+    if (!match_supplement)
+      last_weight = cur_weight;
+    const auto components = candidate.components();
+    const bool is_supplement = match_supplement && (i > 0 || !keep_first);
+    if (is_supplement) {
+      string text;
+      for (const auto* c : components)
+        text += c->entry->text;
+      if ((!results.empty() && results.front()->text() == text) ||
+          !match_supplement(text)) {
+        continue;
+      }
+    }
     auto sentence = New<Sentence>(language_);
-    for (const auto* c : candidate.components()) {
+    for (const auto* c : components) {
       if (!c->entry)
         continue;
       sentence->Extend(*c->entry, c->end_pos, c->weight);
     }
+    if (is_supplement && accept_supplement && !accept_supplement(*sentence))
+      continue;
     results.emplace_back(sentence);
+    if (is_supplement)
+      break;
   }
   return results;
 }

@@ -44,6 +44,15 @@ class Poet {
                                     const string& preceding_text,
                                     size_t count,
                                     double cutoff_threshold);
+  deque<an<Sentence>> MakeSentences(
+      const WordGraph& graph,
+      size_t total_length,
+      const string& preceding_text,
+      size_t count,
+      double cutoff_threshold,
+      bool keep_first,
+      const function<bool(const string&)>& match_supplement,
+      const function<bool(const Sentence&)>& accept_supplement = {});
 
   template <class TranslatorT>
   an<Translation> ContextualWeighted(an<Translation> translation,
