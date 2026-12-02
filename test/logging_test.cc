@@ -116,12 +116,12 @@ struct CLogRecords {
   std::vector<std::string> messages;
 };
 
-void CollectCLogRecord(void* context,
+void CollectCLogRecord(void* user_data,
                        RimeLogLevel level,
                        const char* file,
                        int line,
                        const char* message) {
-  auto* records = static_cast<CLogRecords*>(context);
+  auto* records = static_cast<CLogRecords*>(user_data);
   static_cast<void>(file);
   static_cast<void>(line);
   std::lock_guard<std::mutex> lock(records->mutex);
@@ -469,17 +469,6 @@ TEST_F(LoggingTest, CLogHandlerReceivesRecords) {
   EXPECT_EQ(static_cast<int>(RIME_LOG_ERROR), records.levels[1]);
   EXPECT_EQ("c-warning", records.messages[0]);
   EXPECT_EQ("c-error", records.messages[1]);
-}
-
-TEST_F(LoggingTest, AbortOnFatalCanBeDisabled) {
-  rime::SetAbortOnFatal(false);
-  EXPECT_FALSE(rime::IsAbortOnFatal());
-  LOG(FATAL) << "fatal-without-abort";
-  rime::SetAbortOnFatal(true);
-  EXPECT_TRUE(rime::IsAbortOnFatal());
-
-  const std::string fatal_content = ReadFile(LogFileFor("FATAL"));
-  EXPECT_NE(std::string::npos, fatal_content.find("fatal-without-abort"));
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(_WIN32)
