@@ -24,6 +24,7 @@
 #include <rime/dict/corrector.h>
 #include <rime/dict/dictionary.h>
 #include <rime/dict/user_dictionary.h>
+#include <rime/gear/octagram_api.h>
 #include <rime/gear/poet.h>
 #include <rime/gear/script_translator.h>
 #include <rime/gear/translator_commons.h>
@@ -34,6 +35,26 @@
 namespace rime {
 
 namespace {
+
+function<bool(const string&)> make_exact_sentence_matcher(
+    const string& language) {
+  if (language.empty())
+    return {};
+  const auto* module = RimeFindModule("octagram");
+  if (!RIME_PROVIDED(module, get_api))
+    return {};
+  const auto* api = reinterpret_cast<RimeOctagramApi*>(module->get_api());
+  // An empty key checks model availability without searching the trie.
+  if (!RIME_API_AVAILABLE(api, query_exact) ||
+      api->query_exact(language.c_str(), "", 0, nullptr) ==
+          kRimeOctagramModelUnavailable) {
+    return {};
+  }
+  return [api, &language](const string& text) {
+    return api->query_exact(language.c_str(), text.data(), text.size(),
+                            nullptr) == kRimeOctagramMatch;
+  };
+}
 
 struct SyllabifyTask {
   const Code& code;
@@ -118,7 +139,8 @@ class ScriptTranslation : public Translation {
                     size_t start,
                     size_t end_of_input,
                     int max_sentences,
-                    double sentence_cutoff_threshold)
+                    double sentence_cutoff_threshold,
+                    function<bool(const string&)> exact_sentence_matcher)
       : translator_(translator),
         poet_(poet),
         start_(start),
@@ -127,6 +149,7 @@ class ScriptTranslation : public Translation {
             New<ScriptSyllabifier>(translator, corrector, input, start)),
         max_sentences_(max_sentences),
         sentence_cutoff_threshold_(sentence_cutoff_threshold),
+        exact_sentence_matcher_(std::move(exact_sentence_matcher)),
         enable_correction_(corrector) {
     set_exhausted(true);
   }
@@ -145,7 +168,9 @@ class ScriptTranslation : public Translation {
                                      UserDictionary* user_dict);
   an<Sentence> MakeSentence(Dictionary* dict, UserDictionary* user_dict);
   deque<an<Sentence>> MakeSentences(Dictionary* dict,
-                                    UserDictionary* user_dict);
+                                    UserDictionary* user_dict,
+                                    bool select_exact_sentence,
+                                    bool keep_first = true);
 
   ScriptTranslator* translator_;
   Poet* poet_;
@@ -174,6 +199,9 @@ class ScriptTranslation : public Translation {
   size_t correction_count_ = 0;
   int max_sentences_ = 1;
   double sentence_cutoff_threshold_ = 0.1;
+  function<bool(const string&)> exact_sentence_matcher_;
+  function<deque<an<Sentence>>()> find_supplement_;
+  hash_set<string> full_candidates_;
 
   bool enable_correction_;
 };
@@ -196,6 +224,13 @@ ScriptTranslator::ScriptTranslator(const Ticket& ticket)
       enable_word_completion_ = enable_completion_;
     }
     config->GetInt(name_space_ + "/max_homophones", &max_homophones_);
+    bool enable_exact_sentence = false;
+    if (max_sentences_ > 1 &&
+        config->GetBool(name_space_ + "/enable_exact_sentence",
+                        &enable_exact_sentence) &&
+        enable_exact_sentence) {
+      config->GetString("grammar/language", &exact_sentence_language_);
+    }
     poet_.reset(new Poet(language(), config));
     if (an<ConfigList> rules = config->GetList(name_space_ + "/canonicalize")) {
       the<Projection> canonicalizer(new Projection());
@@ -229,7 +264,8 @@ an<Translation> ScriptTranslator::Query(const string& input,
   // the translator should survive translations it creates
   auto result = New<ScriptTranslation>(
       this, corrector_.get(), poet_.get(), input, segment.start, end_of_input,
-      max_sentences_, sentence_cutoff_threshold_);
+      max_sentences_, sentence_cutoff_threshold_,
+      make_exact_sentence_matcher(exact_sentence_language_));
   if (!result || !result->Evaluate(
                      dict_.get(), enable_user_dict ? user_dict_.get() : NULL)) {
     return nullptr;
@@ -494,6 +530,15 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
       !is_correction_match(*user_phrase_iter_, consumed);
 
   bool has_at_least_two_syllables = syllable_graph.edges.size() >= 2;
+  // A completion can extend the interpreted length without an end vertex.
+  const bool select_exact_sentence = exact_sentence_matcher_ &&
+                                     has_at_least_two_syllables &&
+                                     consumed == syllable_graph.input_length &&
+                                     syllable_graph.vertices.count(consumed);
+  const bool defer_supplement =
+      select_exact_sentence &&
+      ((phrase_ && phrase_iter_->first == consumed) ||
+       (user_phrase_ && user_phrase_iter_->first == consumed));
   DLOG(INFO) << "consumed: " << consumed
              << ", has_reliable_phrase: " << has_reliable_phrase
              << ", has_reliable_user_phrase: " << has_reliable_user_phrase
@@ -501,15 +546,24 @@ bool ScriptTranslation::Evaluate(Dictionary* dict, UserDictionary* user_dict) {
   // make sentences when there is no exact-matching phrase candidate
   if (has_at_least_two_syllables && !has_reliable_phrase &&
       !has_reliable_user_phrase) {
-    if (max_sentences_ > 1)
-      sentences_ = MakeSentences(dict, user_dict);
-    else if (max_sentences_) {
+    if (max_sentences_ > 1) {
+      sentences_ = MakeSentences(dict, user_dict,
+                                 select_exact_sentence && !defer_supplement);
+      if (defer_supplement && sentences_.size() > 1)
+        sentences_.resize(1);
+    } else if (max_sentences_) {
       auto sentence = MakeSentence(dict, user_dict);
       if (sentence)
         sentences_ = {sentence};
       else
         sentences_.clear();
     }
+  }
+  if (defer_supplement) {
+    // Keep the full-phrase path cheap until the menu reaches partial phrases.
+    find_supplement_ = [this, dict, user_dict] {
+      return MakeSentences(dict, user_dict, true, false);
+    };
   }
 
   return !CheckEmpty();
@@ -567,6 +621,11 @@ an<Candidate> ScriptTranslation::Peek() {
   if (candidate_source_ == kUninitialized && !PrepareCandidate()) {
     return nullptr;
   }
+  if (find_supplement_ &&
+      candidate_->end() - start_ ==
+          syllabifier_->syllable_graph().interpreted_length) {
+    full_candidates_.insert(candidate_->text());
+  }
   if (candidate_->preedit().empty()) {
     candidate_->set_preedit(syllabifier_->GetPreeditString(*candidate_));
   }
@@ -614,6 +673,15 @@ iter_incremented:
   size_t phrase_code_length = 0;
   if (phrase_ && phrase_iter_ != phrase_->rend()) {
     phrase_code_length = phrase_iter_->first;
+  }
+  if (find_supplement_ &&
+      std::max(phrase_code_length, user_phrase_code_length) <
+          syllabifier_->syllable_graph().interpreted_length) {
+    auto find = std::move(find_supplement_);
+    find_supplement_ = {};
+    sentences_ = find();
+    if (!sentences_.empty())
+      goto iter_incremented;
   }
   if (user_phrase_code_length > 0 &&
       prefer_user_phrase(
@@ -721,15 +789,29 @@ WordGraph ScriptTranslation::PrepareForMakingSentence(
   return graph;
 }
 
-deque<an<Sentence>> ScriptTranslation::MakeSentences(
-    Dictionary* dict,
-    UserDictionary* user_dict) {
+deque<an<Sentence>> ScriptTranslation::MakeSentences(Dictionary* dict,
+                                                     UserDictionary* user_dict,
+                                                     bool select_exact_sentence,
+                                                     bool keep_first) {
   const auto& syllable_graph = syllabifier_->syllable_graph();
   WordGraph graph = PrepareForMakingSentence(dict, user_dict);
+  function<bool(const string&)> match_supplement;
+  function<bool(const Sentence&)> accept_supplement;
+  if (select_exact_sentence) {
+    match_supplement = [this](const string& text) {
+      return !full_candidates_.count(text) && exact_sentence_matcher_(text);
+    };
+    if (enable_correction_) {
+      accept_supplement = [this](const Sentence& sentence) {
+        return !syllabifier_->IsCorrection(sentence.code(), sentence.end());
+      };
+    }
+  }
   auto sentences =
       poet_->MakeSentences(graph, syllable_graph.interpreted_length,
                            translator_->GetPrecedingText(start_),
-                           max_sentences_, sentence_cutoff_threshold_);
+                           max_sentences_, sentence_cutoff_threshold_,
+                           keep_first, match_supplement, accept_supplement);
   for (auto& sentence : sentences) {
     sentence->Offset(start_);
     sentence->set_syllabifier(syllabifier_);
