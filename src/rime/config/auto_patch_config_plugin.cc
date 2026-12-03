@@ -20,17 +20,22 @@ bool AutoPatchConfigPlugin::ReviewCompileOutput(ConfigCompiler* compiler,
                                                 an<ConfigResource> resource) {
   if (boost::ends_with(resource->resource_id, ".custom"))
     return true;
-  // skip auto-patch if there is already an explicit `__patch` at the root node
+  // skip the regular custom patch if there is already an explicit `__patch`
+  // at the root node; still load `post_patch` independently
   auto root_deps = compiler->GetDependencies(resource->resource_id + ":");
-  if (!root_deps.empty() && root_deps.back()->priority() >= kPatch)
-    return true;
+  bool apply_custom_patch =
+      root_deps.empty() || root_deps.back()->priority() < kPatch;
   auto patch_resource_id =
       remove_suffix(resource->resource_id, ".schema") + ".custom";
-  LOG(INFO) << "auto-patch " << resource->resource_id
-            << ":/__patch: " << patch_resource_id << ":/patch?";
+  LOG(INFO) << "auto-patch " << resource->resource_id << ":/__patch and "
+            << ":/post_patch: " << patch_resource_id;
   compiler->Push(resource);
-  compiler->AddDependency(
-      New<PatchReference>(Reference{patch_resource_id, "patch", true}));
+  if (apply_custom_patch) {
+    compiler->AddDependency(
+        New<PatchReference>(Reference{patch_resource_id, "patch", true}));
+  }
+  compiler->AddDependency(New<PatchReference>(
+      Reference{patch_resource_id, "post_patch", true}, true));
   compiler->Pop();
   return true;
 }

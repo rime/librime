@@ -1,0 +1,4 @@
+key_binder:
+  bindings:
+    - {when: always, accept: Control+b, send: b}
+    - {when: always, accept: Control+c, send: c}

@@ -40,6 +40,12 @@ class LegacyPresetConfigPlugin : public ConfigCompilerPlugin {
   Review ReviewLinkOutput;
 };
 
+class PostPatchConfigPlugin : public ConfigCompilerPlugin {
+ public:
+  Review ReviewCompileOutput;
+  Review ReviewLinkOutput;
+};
+
 class LegacyDictionaryConfigPlugin : public ConfigCompilerPlugin {
  public:
   Review ReviewCompileOutput;

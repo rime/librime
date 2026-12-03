@@ -1,0 +1,2 @@
+post_patch:
+  - key_binder/bindings/__remove: [{when: always, accept: Control+b}]

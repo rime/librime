@@ -21,6 +21,22 @@ std::ostream& operator<<(std::ostream& stream, const Dependency& dependency) {
   return stream << dependency.repr();
 }
 
+struct PostPatch {
+  string resource_id;
+  string local_path;
+  an<ConfigMap> patch;
+};
+
+static PostPatch MakePostPatch(const string& target_path, an<ConfigMap> patch) {
+  auto separator = target_path.find(':');
+  PostPatch post_patch;
+  post_patch.resource_id = target_path.substr(0, separator);
+  post_patch.local_path =
+      separator == string::npos ? string() : target_path.substr(separator + 1);
+  post_patch.patch = patch;
+  return post_patch;
+}
+
 struct ConfigDependencyGraph {
   map<string, of<ConfigResource>> resources;
   vector<of<ConfigItemRef>> node_stack;
@@ -28,6 +44,9 @@ struct ConfigDependencyGraph {
   map<string, vector<of<Dependency>>> deps;
   // paths for checking circular dependencies
   vector<string> resolve_chain;
+  // patches from a sibling `post_patch` list, applied after all resources are
+  // reviewed
+  vector<PostPatch> post_patches;
 
   void Add(an<Dependency> dependency);
 
@@ -61,7 +80,14 @@ bool PendingChild::Resolve(ConfigCompiler* compiler) {
 static an<ConfigItem> ResolveReference(ConfigCompiler* compiler,
                                        const Reference& reference);
 
-static bool MergeTree(an<ConfigItemRef> target, an<ConfigMap> map);
+static bool MergeTree(an<ConfigItemRef> target,
+                      an<ConfigMap> map,
+                      bool allow_remove);
+
+inline static bool IsRemoving(const string& key) {
+  return key == ConfigCompiler::REMOVE_DIRECTIVE ||
+         boost::ends_with(key, string("/") + ConfigCompiler::REMOVE_DIRECTIVE);
+}
 
 bool IncludeReference::Resolve(ConfigCompiler* compiler) {
   DLOG(INFO) << "IncludeReference::Resolve(reference = " << reference << ")";
@@ -72,9 +98,39 @@ bool IncludeReference::Resolve(ConfigCompiler* compiler) {
   // merge literal key-values into the included map
   auto overrides = As<ConfigMap>(**target);
   *target = included;
-  if (overrides && !overrides->empty() && !MergeTree(target, overrides)) {
+  if (overrides && !overrides->empty() &&
+      !MergeTree(target, overrides, false)) {
     LOG(ERROR) << "failed to merge tree: " << reference;
     return false;
+  }
+  return true;
+}
+
+static bool HasPath(an<ConfigItem> item, const string& path) {
+  if (path.empty() || path == "/") {
+    return true;
+  }
+  for (const auto& key : ConfigData::SplitPath(path)) {
+    if (auto map = As<ConfigMap>(item)) {
+      auto found = std::find_if(
+          map->begin(), map->end(),
+          [&key](const auto& entry) { return entry.first == key; });
+      if (found == map->end()) {
+        return false;
+      }
+      item = found->second;
+    } else if (auto list = As<ConfigList>(item)) {
+      if (!ConfigData::IsListItemReference(key)) {
+        return false;
+      }
+      size_t index = ConfigData::ResolveListIndex(item, key, true);
+      if (index >= list->size()) {
+        return false;
+      }
+      item = list->GetAt(index);
+    } else {
+      return false;
+    }
   }
   return true;
 }
@@ -83,7 +139,48 @@ bool PatchReference::Resolve(ConfigCompiler* compiler) {
   DLOG(INFO) << "PatchReference::Resolve(reference = " << reference << ")";
   auto item = ResolveReference(compiler, reference);
   if (!item) {
+    if (post_patch) {
+      auto resource = compiler->GetCompiledResource(reference.resource_id);
+      if (resource && HasPath(resource->data->root, reference.local_path)) {
+        LOG(WARNING) << "ignoring post_patch at " << reference
+                     << ": expected a list";
+        return true;
+      }
+    }
     return reference.optional;
+  }
+  if (post_patch) {
+    auto patches = As<ConfigList>(item);
+    if (!patches) {
+      LOG(WARNING) << "ignoring post_patch at " << reference
+                   << ": expected a list";
+      return true;
+    }
+    for (const auto& patch_item : *patches) {
+      auto patch = As<ConfigMap>(patch_item);
+      if (patch) {
+        compiler->RegisterPostPatch(target_path, patch);
+        continue;
+      }
+      auto patch_path = As<ConfigValue>(patch_item);
+      auto resource = compiler->GetCompiledResource(reference.resource_id);
+      if (!patch_path || !resource) {
+        LOG(WARNING) << "ignoring invalid item in post_patch at " << reference;
+        continue;
+      }
+      compiler->Push(resource);
+      auto patch_reference = compiler->CreateReference(patch_path->str());
+      compiler->Pop();
+      auto referenced_patch = ResolveReference(compiler, patch_reference);
+      auto referenced_map = As<ConfigMap>(referenced_patch);
+      if (!referenced_map) {
+        LOG(WARNING) << "ignoring non-map post_patch reference "
+                     << patch_reference;
+        continue;
+      }
+      compiler->RegisterPostPatch(target_path, referenced_map);
+    }
+    return true;
   }
   if (!Is<ConfigMap>(item)) {
     LOG(ERROR) << "invalid patch at " << reference;
@@ -145,16 +242,19 @@ static bool AppendToList(an<ConfigItemRef> target,
 static bool EditNode(an<ConfigItemRef> target,
                      const string& key,
                      const an<ConfigItem>& value,
-                     bool merge_tree);
+                     bool merge_tree,
+                     bool allow_remove);
 
-static bool MergeTree(an<ConfigItemRef> target, an<ConfigMap> map) {
+static bool MergeTree(an<ConfigItemRef> target,
+                      an<ConfigMap> map,
+                      bool allow_remove) {
   if (!map)
     return false;
   // NOTE: the referenced content of target can be any type
   for (ConfigMap::Iterator iter = map->begin(); iter != map->end(); ++iter) {
     const auto& key = iter->first;
     const auto& value = iter->second;
-    if (!EditNode(target, key, value, true)) {
+    if (!EditNode(target, key, value, true, allow_remove)) {
       LOG(ERROR) << "error merging branch " << key;
       return false;
     }
@@ -224,6 +324,114 @@ inline static string StripOperator(
       key, adding ? ADD_SUFFIX_OPERATOR : EQU_SUFFIX_OPERATOR);
 }
 
+inline static string StripRemoveOperator(const string& key) {
+  string directive = ConfigCompiler::REMOVE_DIRECTIVE;
+  if (key == directive) {
+    return "";
+  }
+  string suffix = "/" + directive;
+  if (boost::ends_with(key, suffix)) {
+    return key.substr(0, key.size() - suffix.size());
+  }
+  if (boost::ends_with(key, directive)) {
+    return key.substr(0, key.size() - directive.size());
+  }
+  return key;
+}
+
+// Matches an actual node against a removal pattern. Scalars and lists must
+// match exactly, while maps allow a subset of keys to be specified.
+static bool MatchItem(const an<ConfigItem>& actual,
+                      const an<ConfigItem>& expected) {
+  if (!expected) {
+    return !actual;
+  }
+  if (auto expected_map = As<ConfigMap>(expected)) {
+    auto actual_map = As<ConfigMap>(actual);
+    if (!actual_map) {
+      return false;
+    }
+    for (const auto& entry : *expected_map) {
+      auto actual_value = actual_map->Get(entry.first);
+      if (!actual_value || !MatchItem(actual_value, entry.second)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (auto expected_list = As<ConfigList>(expected)) {
+    auto actual_list = As<ConfigList>(actual);
+    if (!actual_list || actual_list->size() != expected_list->size()) {
+      return false;
+    }
+    auto actual_iter = actual_list->begin();
+    for (const auto& expected_item : *expected_list) {
+      if (!MatchItem(*actual_iter, expected_item)) {
+        return false;
+      }
+      ++actual_iter;
+    }
+    return true;
+  }
+  auto actual_value = As<ConfigValue>(actual);
+  auto expected_value = As<ConfigValue>(expected);
+  return actual_value && expected_value &&
+         actual_value->str() == expected_value->str();
+}
+
+// Removes list elements matching any of the patterns and removes map keys
+// whose values match the given patterns.
+static bool RemoveEntries(an<ConfigItemRef> target,
+                          const an<ConfigItem>& spec) {
+  auto node = **target;
+  if (auto list = As<ConfigList>(node)) {
+    auto patterns = As<ConfigList>(spec);
+    if (!patterns) {
+      return false;
+    }
+    auto filtered = New<ConfigList>();
+    bool removed = false;
+    for (const auto& element : *list) {
+      bool matched = false;
+      for (const auto& pattern : *patterns) {
+        if (MatchItem(element, pattern)) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched) {
+        removed = true;
+      } else {
+        filtered->Append(element);
+      }
+    }
+    if (removed) {
+      *target = filtered;
+    }
+    return true;
+  }
+  if (auto map = As<ConfigMap>(node)) {
+    auto patterns = As<ConfigMap>(spec);
+    if (!patterns) {
+      return false;
+    }
+    auto copy = New<ConfigMap>(*map);
+    bool removed = false;
+    for (const auto& entry : *patterns) {
+      auto actual_value = copy->Get(entry.first);
+      if (actual_value && MatchItem(actual_value, entry.second)) {
+        copy->Erase(entry.first);
+        removed = true;
+      }
+    }
+    if (removed) {
+      *target = copy;
+    }
+    return true;
+  }
+  return false;
+}
+
 // defined in config_data.cc
 an<ConfigItemRef> TypeCheckedCopyOnWrite(an<ConfigItemRef> parent,
                                          const string& key);
@@ -233,14 +441,23 @@ an<ConfigItemRef> TraverseCopyOnWrite(an<ConfigItemRef> head,
 static bool EditNode(an<ConfigItemRef> head,
                      const string& key,
                      const an<ConfigItem>& value,
-                     bool merge_tree) {
-  DLOG(INFO) << "edit node: " << key << ", merge_tree: " << merge_tree;
+                     bool merge_tree,
+                     bool allow_remove) {
+  DLOG(INFO) << "edit node: " << key << ", merge_tree: " << merge_tree
+             << ", allow_remove: " << allow_remove;
   auto indexed_append = ParseIndexedAppend(key);
-  bool appending = IsAppending(key, indexed_append);
-  bool merging = IsMerging(key, value, merge_tree, indexed_append);
-  string path = StripOperator(key, appending || merging, indexed_append);
-  DLOG(INFO) << "appending: " << appending << ", merging: " << merging
-             << ", path: " << path;
+  bool removing = IsRemoving(key);
+  bool appending = !removing && IsAppending(key, indexed_append);
+  bool merging = !removing && IsMerging(key, value, merge_tree, indexed_append);
+  string path = removing
+                    ? StripRemoveOperator(key)
+                    : StripOperator(key, appending || merging, indexed_append);
+  DLOG(INFO) << "removing: " << removing << ", appending: " << appending
+             << ", merging: " << merging << ", path: " << path;
+  if (removing && !allow_remove) {
+    LOG(WARNING) << "ignoring __remove outside post_patch: " << key;
+    return true;
+  }
   auto find_target_node =
       merge_tree ? &TypeCheckedCopyOnWrite : &TraverseCopyOnWrite;
   auto target = find_target_node(head, path);
@@ -248,13 +465,16 @@ static bool EditNode(an<ConfigItemRef> head,
     // error finding target node; cannot write
     return false;
   }
+  if (removing) {
+    return RemoveEntries(target, value);
+  }
   if ((appending || merging) && **target) {
     DLOG(INFO) << "writer: editing node";
     return !value ||  // no-op
            (appending &&
             (AppendToString(target, As<ConfigValue>(value)) ||
              AppendToList(target, As<ConfigList>(value), indexed_append))) ||
-           (merging && MergeTree(target, As<ConfigMap>(value)));
+           (merging && MergeTree(target, As<ConfigMap>(value), allow_remove));
   } else {
     DLOG(INFO) << "writer: overwriting node";
     *target = value;
@@ -269,7 +489,7 @@ bool PatchLiteral::Resolve(ConfigCompiler*) {
     const auto& key = entry.first;
     const auto& value = entry.second;
     LOG(INFO) << "patching " << key;
-    if (!EditNode(target, key, value, false)) {
+    if (!EditNode(target, key, value, false, false)) {
       LOG(ERROR) << "error applying patch to " << key;
       success = false;
     }
@@ -295,6 +515,7 @@ void ConfigDependencyGraph::Add(an<Dependency> dependency) {
   const auto& target = node_stack.back();
   dependency->TargetedAt(target);
   auto target_path = ConfigData::JoinPath(key_stack);
+  dependency->target_path = target_path;
   auto& target_deps = deps[target_path];
   bool target_was_pending = !target_deps.empty();
   InsertByPriority(target_deps, dependency);
@@ -380,6 +601,38 @@ void ConfigCompiler::EnumerateResources(
 an<ConfigResource> ConfigCompiler::GetCompiledResource(
     const string& resource_id) const {
   return graph_->resources[resource_id];
+}
+
+void ConfigCompiler::RegisterPostPatch(const string& target_path,
+                                       an<ConfigMap> patch) {
+  graph_->post_patches.push_back(MakePostPatch(target_path, patch));
+}
+
+void ConfigCompiler::ApplyPostPatches() {
+  if (graph_->post_patches.empty()) {
+    return;
+  }
+  vector<PostPatch> patches;
+  patches.swap(graph_->post_patches);
+  for (const auto& post_patch : patches) {
+    auto resource = GetCompiledResource(post_patch.resource_id);
+    if (!resource) {
+      LOG(ERROR) << "resource not found for post_patch: "
+                 << post_patch.resource_id;
+      continue;
+    }
+    auto target = TraverseCopyOnWrite(resource, post_patch.local_path);
+    if (!target) {
+      LOG(ERROR) << "failed to find target for post_patch: "
+                 << post_patch.resource_id << ":" << post_patch.local_path;
+      continue;
+    }
+    for (const auto& entry : *post_patch.patch) {
+      if (!EditNode(target, entry.first, entry.second, false, true)) {
+        LOG(ERROR) << "error applying post_patch to " << entry.first;
+      }
+    }
+  }
 }
 
 an<ConfigResource> ConfigCompiler::Compile(const string& file_name) {

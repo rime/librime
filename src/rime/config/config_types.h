@@ -70,6 +70,7 @@ class ConfigList : public ConfigItem {
   RIME_DLL bool SetAt(size_t i, an<ConfigItem> element);
   bool Insert(size_t i, an<ConfigItem> element);
   RIME_DLL bool Append(an<ConfigItem> element);
+  RIME_DLL bool Erase(size_t i);
   bool Resize(size_t size);
   RIME_DLL bool Clear();
   RIME_DLL size_t size() const;
@@ -94,6 +95,7 @@ class ConfigMap : public ConfigItem {
   RIME_DLL an<ConfigItem> Get(const string& key) const;
   RIME_DLL an<ConfigValue> GetValue(const string& key) const;
   RIME_DLL bool Set(const string& key, an<ConfigItem> element);
+  RIME_DLL bool Erase(const string& key);
   bool Clear();
 
   Iterator begin();

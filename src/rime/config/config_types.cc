@@ -143,6 +143,13 @@ bool ConfigList::Append(an<ConfigItem> element) {
   return true;
 }
 
+bool ConfigList::Erase(size_t i) {
+  if (i >= seq_.size())
+    return false;
+  seq_.erase(seq_.begin() + i);
+  return true;
+}
+
 bool ConfigList::Resize(size_t size) {
   seq_.resize(size);
   return true;
@@ -186,6 +193,10 @@ an<ConfigValue> ConfigMap::GetValue(const string& key) const {
 bool ConfigMap::Set(const string& key, an<ConfigItem> element) {
   map_[key] = element;
   return true;
+}
+
+bool ConfigMap::Erase(const string& key) {
+  return map_.erase(key) > 0;
 }
 
 bool ConfigMap::Clear() {

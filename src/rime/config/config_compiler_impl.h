@@ -20,6 +20,7 @@ enum DependencyPriority {
 
 struct Dependency {
   an<ConfigItemRef> target;
+  string target_path;
 
   virtual ~Dependency() = default;
 
@@ -57,10 +58,15 @@ struct IncludeReference : Dependency {
 
 struct PatchReference : Dependency {
   Reference reference;
+  bool post_patch = false;
 
-  PatchReference(const Reference& r) : reference(r) {}
+  PatchReference(const Reference& r, bool post = false)
+      : reference(r), post_patch(post) {}
   DependencyPriority priority() const override { return kPatch; }
-  string repr() const override { return "Patch(" + reference.repr() + ")"; }
+  string repr() const override {
+    return string(post_patch ? "PostPatch(" : "Patch(") + reference.repr() +
+           ")";
+  }
   bool Resolve(ConfigCompiler* compiler) override;
 };
 
