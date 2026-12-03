@@ -32,3 +32,6 @@ remove_and_rebind_in_one_patch:
 
 remove_via_post_patch_reference:
   list: [a, b, c]
+
+remove_via_post_patch_include:
+  list: [a, b, c]

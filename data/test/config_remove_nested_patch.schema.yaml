@@ -1,0 +1,3 @@
+list: [a, b]
+root:
+  nested: {}

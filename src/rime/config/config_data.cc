@@ -273,6 +273,9 @@ an<ConfigItem> ConvertFromYaml(const YAML::Node& node,
     auto config_map = New<ConfigMap>();
     for (auto it = node.begin(), end = node.end(); it != end; ++it) {
       string key = it->first.as<string>();
+      if (compiler && compiler->SkipDirective(key)) {
+        continue;
+      }
       if (compiler) {
         compiler->Push(config_map, key);
       }

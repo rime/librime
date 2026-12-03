@@ -9,3 +9,4 @@ post_patch:
   - remove_and_rebind_in_one_patch/list/__remove: [{accept: Control+b}]
   - remove_and_rebind_in_one_patch/list/+: [{accept: Control+b, send: x}]
   - config_remove_test_patch_refs:/
+  - __include: config_remove_test_patch_refs:/

@@ -358,6 +358,14 @@ TEST_F(RimeConfigRemoveTest, ResolvePostPatchReferenceInOrder) {
   EXPECT_TRUE(
       config_->GetString("remove_via_post_patch_reference/list/@1", &value));
   EXPECT_EQ("c", value);
+
+  EXPECT_EQ(2, config_->GetListSize("remove_via_post_patch_include/list"));
+  EXPECT_TRUE(
+      config_->GetString("remove_via_post_patch_include/list/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(
+      config_->GetString("remove_via_post_patch_include/list/@1", &value));
+  EXPECT_EQ("c", value);
 }
 
 class RimeConfigRemoveCustomTest : public RimeConfigCompilerTestBase {
@@ -468,4 +476,27 @@ class RimeConfigRemoveNullPostTest : public RimeConfigCompilerTestBase {
 
 TEST_F(RimeConfigRemoveNullPostTest, IgnoreNullPostPatch) {
   EXPECT_EQ(2, config_->GetListSize("list"));
+}
+
+class RimeConfigRemoveNestedPatchTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override {
+    return "config_remove_nested_patch.schema";
+  }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemoveNestedPatchTest, IgnoreNestedPatchDirective) {
+  EXPECT_EQ(1, config_->GetListSize("list"));
+  string value;
+  EXPECT_TRUE(config_->GetString("list/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->IsNull("root/nested/injected"));
 }

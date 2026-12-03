@@ -810,8 +810,26 @@ static bool ParsePatch(ConfigCompiler* compiler, const an<ConfigItem>& item) {
   return false;
 }
 
+static bool IsPostPatchContext(const ConfigDependencyGraph& graph) {
+  const auto& keys = graph.key_stack;
+  // The post_patch path is a prefix for all nested items in its list.
+  return keys.size() > 1 && keys[1] == "post_patch" &&
+         boost::ends_with(keys.front(), ".custom:");
+}
+
+bool ConfigCompiler::SkipDirective(const string& key) const {
+  if (key == PATCH_DIRECTIVE && IsPostPatchContext(*graph_)) {
+    LOG(WARNING) << "ignoring __patch inside post_patch; use another list item";
+    return true;
+  }
+  return false;
+}
+
 bool ConfigCompiler::Parse(const string& key, const an<ConfigItem>& item) {
   DLOG(INFO) << "ConfigCompiler::Parse(" << key << ")";
+  if (SkipDirective(key)) {
+    return true;
+  }
   if (key == INCLUDE_DIRECTIVE) {
     return ParseInclude(this, item);
   }

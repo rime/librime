@@ -56,6 +56,8 @@ class ConfigCompiler {
   void Push(an<ConfigList> config_list, size_t index);
   void Push(an<ConfigMap> config_map, const string& key);
   bool Parse(const string& key, const an<ConfigItem>& item);
+  // Skips directives before recursively converting their values.
+  bool SkipDirective(const string& key) const;
   void Pop();
 
   void EnumerateResources(
