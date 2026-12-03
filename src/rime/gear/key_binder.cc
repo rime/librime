@@ -54,10 +54,106 @@ struct KeyBinding {
   bool operator<(const KeyBinding& o) const { return whence < o.whence; }
 };
 
+struct UnbindSpec {
+  KeyEvent key;
+  KeyBindingCondition whence;
+};
+
+static void toggle_option(Engine* engine, const string& option);
+static void set_option(Engine* engine, const string& option);
+static void unset_option(Engine* engine, const string& option);
+static void select_schema(Engine* engine, const string& schema);
+
+static bool ParseKeyBinding(const an<ConfigMap>& map,
+                            const char* section,
+                            size_t index,
+                            KeyEvent* key,
+                            KeyBinding* binding) {
+  auto whence = map->GetValue("when");
+  if (!whence)
+    return false;
+  auto pattern = map->GetValue("accept");
+  if (!pattern)
+    return false;
+  binding->whence = translate_condition(whence->str());
+  if (binding->whence == kNever)
+    return false;
+  if (!key->Parse(pattern->str())) {
+    LOG(WARNING) << "invalid " << section << " #" << index
+                 << ", with invalid accept pattern: " << pattern->str() << ".";
+    return false;
+  }
+  if (auto target = map->GetValue("send")) {
+    KeyEvent target_key;
+    if (target_key.Parse(target->str())) {
+      binding->target.push_back(std::move(target_key));
+    } else {
+      LOG(WARNING) << "invalid " << section << " #" << index
+                   << ", with invalid send pattern: " << target->str() << ".";
+      return false;
+    }
+  } else if (auto target = map->GetValue("send_sequence")) {
+    if (!binding->target.Parse(target->str())) {
+      LOG(WARNING) << "invalid key sequence #" << index
+                   << ", with invalid send_sequence pattern: " << target->str()
+                   << ".";
+      return false;
+    }
+  } else if (auto option = map->GetValue("toggle")) {
+    binding->action = [option](auto engine) {
+      toggle_option(engine, option->str());
+    };
+  } else if (auto option = map->GetValue("set_option")) {
+    binding->action = [option](auto engine) {
+      set_option(engine, option->str());
+    };
+  } else if (auto option = map->GetValue("unset_option")) {
+    binding->action = [option](auto engine) {
+      unset_option(engine, option->str());
+    };
+  } else if (auto schema = map->GetValue("select")) {
+    binding->action = [schema](auto engine) {
+      select_schema(engine, schema->str());
+    };
+  } else {
+    LOG(WARNING) << "invalid " << section << " #" << index
+                 << ", accept: " << pattern->str()
+                 << ", when: " << whence->str() << ".";
+    return false;
+  }
+  return true;
+}
+
+static bool ParseUnbindSpec(const an<ConfigMap>& map,
+                            const char* section,
+                            size_t index,
+                            UnbindSpec* spec) {
+  auto whence = map->GetValue("when");
+  if (!whence)
+    return false;
+  auto pattern = map->GetValue("accept");
+  if (!pattern)
+    return false;
+  spec->whence = translate_condition(whence->str());
+  if (spec->whence == kNever)
+    return false;
+  if (!spec->key.Parse(pattern->str())) {
+    LOG(WARNING) << "invalid " << section << " #" << index
+                 << ", with invalid accept pattern: " << pattern->str() << ".";
+    return false;
+  }
+  return true;
+}
+
 class KeyBindings : public map<KeyEvent, vector<KeyBinding>> {
  public:
   void LoadBindings(const an<ConfigList>& bindings);
+  void LoadUnbinds(const an<ConfigList>& unbinds);
+  void LoadOverrides(const an<ConfigList>& overrides);
   void Bind(const KeyEvent& key, const KeyBinding& binding);
+
+ private:
+  void Unbind(const UnbindSpec& spec);
 };
 
 static void radio_select_option(Context* ctx,
@@ -162,68 +258,62 @@ static void select_schema(Engine* engine, const string& schema) {
 void KeyBindings::LoadBindings(const an<ConfigList>& bindings) {
   if (!bindings)
     return;
+
   for (size_t i = 0; i < bindings->size(); ++i) {
     auto map = As<ConfigMap>(bindings->GetAt(i));
     if (!map)
       continue;
-    auto whence = map->GetValue("when");
-    if (!whence)
-      continue;
-    auto pattern = map->GetValue("accept");
-    if (!pattern)
-      continue;
-    KeyBinding binding;
-    binding.whence = translate_condition(whence->str());
-    if (binding.whence == kNever) {
-      continue;
-    }
     KeyEvent key;
-    if (!key.Parse(pattern->str())) {
-      LOG(WARNING) << "invalid key binding #" << i
-                   << ", with invalid accept pattern: " << pattern->str()
-                   << ".";
+    KeyBinding binding;
+    if (ParseKeyBinding(map, "key binding", i, &key, &binding))
+      Bind(key, binding);
+  }
+}
+
+void KeyBindings::LoadUnbinds(const an<ConfigList>& unbinds) {
+  if (!unbinds)
+    return;
+
+  for (size_t i = 0; i < unbinds->size(); ++i) {
+    auto map = As<ConfigMap>(unbinds->GetAt(i));
+    if (!map)
       continue;
-    }
-    if (auto target = map->GetValue("send")) {
-      KeyEvent key;
-      if (key.Parse(target->str())) {
-        binding.target.push_back(std::move(key));
-      } else {
-        LOG(WARNING) << "invalid key binding #" << i
-                     << ", with invalid send pattern: " << target->str() << ".";
-        continue;
-      }
-    } else if (auto target = map->GetValue("send_sequence")) {
-      if (!binding.target.Parse(target->str())) {
-        LOG(WARNING) << "invalid key sequence #" << i
-                     << ", with invalid send_sequence pattern: "
-                     << target->str() << ".";
-        continue;
-      }
-    } else if (auto option = map->GetValue("toggle")) {
-      binding.action = [option](auto engine) {
-        toggle_option(engine, option->str());
-      };
-    } else if (auto option = map->GetValue("set_option")) {
-      binding.action = [option](auto engine) {
-        set_option(engine, option->str());
-      };
-    } else if (auto option = map->GetValue("unset_option")) {
-      binding.action = [option](auto engine) {
-        unset_option(engine, option->str());
-      };
-    } else if (auto schema = map->GetValue("select")) {
-      binding.action = [schema](auto engine) {
-        select_schema(engine, schema->str());
-      };
-    } else {
-      LOG(WARNING) << "invalid key binding #" << i
-                   << ", accept: " << pattern->str()
-                   << ", when: " << whence->str() << ".";
+    UnbindSpec spec;
+    if (ParseUnbindSpec(map, "key unbind", i, &spec))
+      Unbind(spec);
+  }
+}
+
+void KeyBindings::LoadOverrides(const an<ConfigList>& overrides) {
+  if (!overrides)
+    return;
+
+  for (size_t i = 0; i < overrides->size(); ++i) {
+    auto map = As<ConfigMap>(overrides->GetAt(i));
+    if (!map)
       continue;
-    }
+    KeyEvent key;
+    KeyBinding binding;
+    if (!ParseKeyBinding(map, "key override", i, &key, &binding))
+      continue;
+    Unbind({key, binding.whence});
     Bind(key, binding);
   }
+}
+
+void KeyBindings::Unbind(const UnbindSpec& spec) {
+  auto found = find(spec.key);
+  if (found == end())
+    return;
+  auto& vec = found->second;
+  vec.erase(std::remove_if(vec.begin(), vec.end(),
+                           [&spec](const KeyBinding& binding) {
+                             return spec.whence == kAlways ||
+                                    spec.whence == binding.whence;
+                           }),
+            vec.end());
+  if (vec.empty())
+    erase(found);
 }
 
 void KeyBindings::Bind(const KeyEvent& key, const KeyBinding& binding) {
@@ -336,6 +426,10 @@ void KeyBinder::LoadConfig() {
   Config* config = engine_->schema()->config();
   if (auto bindings = config->GetList("key_binder/bindings"))
     key_bindings_->LoadBindings(bindings);
+  if (auto unbinds = config->GetList("key_binder/unbind"))
+    key_bindings_->LoadUnbinds(unbinds);
+  if (auto overrides = config->GetList("key_binder/override"))
+    key_bindings_->LoadOverrides(overrides);
 }
 
 bool KeyBinder::ReinterpretPagingKey(const KeyEvent& key_event) {
