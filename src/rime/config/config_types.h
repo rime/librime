@@ -94,6 +94,7 @@ class ConfigMap : public ConfigItem {
   RIME_DLL an<ConfigItem> Get(const string& key) const;
   RIME_DLL an<ConfigValue> GetValue(const string& key) const;
   RIME_DLL bool Set(const string& key, an<ConfigItem> element);
+  RIME_DLL bool Erase(const string& key);
   bool Clear();
 
   Iterator begin();

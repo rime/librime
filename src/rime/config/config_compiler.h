@@ -44,6 +44,7 @@ class ConfigCompiler {
   static constexpr const char* PATCH_DIRECTIVE = "__patch";
   static constexpr const char* APPEND_DIRECTIVE = "__append";
   static constexpr const char* MERGE_DIRECTIVE = "__merge";
+  static constexpr const char* REMOVE_DIRECTIVE = "__remove";
 
   ConfigCompiler(ResourceResolver* resource_resolver,
                  ConfigCompilerPlugin* plugin);
@@ -55,6 +56,8 @@ class ConfigCompiler {
   void Push(an<ConfigList> config_list, size_t index);
   void Push(an<ConfigMap> config_map, const string& key);
   bool Parse(const string& key, const an<ConfigItem>& item);
+  // Skips directives before recursively converting their values.
+  bool SkipDirective(const string& key) const;
   void Pop();
 
   void EnumerateResources(
@@ -62,6 +65,11 @@ class ConfigCompiler {
   an<ConfigResource> GetCompiledResource(const string& resource_id) const;
   an<ConfigResource> Compile(const string& file_name);
   bool Link(an<ConfigResource> target);
+
+  // Registers post patches to be applied after all dependencies, including
+  // presets, have been reviewed.
+  void RegisterPostPatch(const string& target_path, an<ConfigMap> patch);
+  void ApplyPostPatches();
 
   bool blocking(const string& full_path) const;
   bool pending(const string& full_path) const;

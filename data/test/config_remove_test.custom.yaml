@@ -1,0 +1,12 @@
+post_patch:
+  - remove_list_value/list/__remove: [b]
+  - remove_list_map_subset/list/__remove: [{name: b}]
+  - remove_list_map_exact/list/__remove: [{name: b, value: 2}]
+  - remove_list_multiple/list/__remove: [b]
+  - remove_map_key/map/__remove: {keep: 0, drop: 2}
+  - remove_and_append_in_one_patch/list/__remove: [b]
+  - remove_and_append_in_one_patch/list/+: [d]
+  - remove_and_rebind_in_one_patch/list/__remove: [{accept: Control+b}]
+  - remove_and_rebind_in_one_patch/list/+: [{accept: Control+b, send: x}]
+  - config_remove_test_patch_refs:/
+  - __include: config_remove_test_patch_refs:/

@@ -1,0 +1,4 @@
+key_binder:
+  import_preset: config_remove_preset
+  bindings:
+    - {when: always, accept: Control+a, send: a}

@@ -1,0 +1,9 @@
+post_patch:
+  - __patch:
+      __include: missing_post_patch_resource:/
+  - __merge:
+      root:
+        nested:
+          __patch:
+            injected: true
+  - list/__remove: [b]

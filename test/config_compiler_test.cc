@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <rime/component.h>
 #include <rime/config.h>
+#include <rime/config/plugins.h>
 
 using namespace rime;
 
@@ -263,4 +264,239 @@ TEST_F(RimeConfigCircularDependencyTest, BestEffortResolution) {
   string work;
   EXPECT_TRUE(config_->GetString(prefix + "work", &work));
   EXPECT_EQ("excited", work);
+}
+
+class RimeConfigRemoveTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override { return "config_remove_test"; }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemoveTest, RemoveListValue) {
+  const string& prefix = "remove_list_value/list";
+  EXPECT_EQ(2, config_->GetListSize(prefix));
+  string value;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1", &value));
+  EXPECT_EQ("c", value);
+}
+
+TEST_F(RimeConfigRemoveTest, RemoveListMapSubset) {
+  const string& prefix = "remove_list_map_subset/list";
+  EXPECT_EQ(2, config_->GetListSize(prefix));
+  string name;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0/name", &name));
+  EXPECT_EQ("a", name);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1/name", &name));
+  EXPECT_EQ("c", name);
+}
+
+TEST_F(RimeConfigRemoveTest, RemoveListMapExact) {
+  const string& prefix = "remove_list_map_exact/list";
+  EXPECT_EQ(1, config_->GetListSize(prefix));
+  string name;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0/name", &name));
+  EXPECT_EQ("a", name);
+}
+
+TEST_F(RimeConfigRemoveTest, RemoveAllMatchingListValues) {
+  const string& prefix = "remove_list_multiple/list";
+  EXPECT_EQ(2, config_->GetListSize(prefix));
+  string value;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1", &value));
+  EXPECT_EQ("c", value);
+}
+
+TEST_F(RimeConfigRemoveTest, RemoveMapKeyWithMatchingValue) {
+  const string& prefix = "remove_map_key/map";
+  int value = 0;
+  EXPECT_TRUE(config_->GetInt(prefix + "/keep", &value));
+  EXPECT_EQ(1, value);
+  EXPECT_TRUE(config_->IsNull(prefix + "/drop"));
+}
+
+TEST_F(RimeConfigRemoveTest, RemoveAndAppendInOnePatch) {
+  const string& prefix = "remove_and_append_in_one_patch/list";
+  EXPECT_EQ(3, config_->GetListSize(prefix));
+  string value;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1", &value));
+  EXPECT_EQ("c", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@2", &value));
+  EXPECT_EQ("d", value);
+}
+
+TEST_F(RimeConfigRemoveTest, RemoveBeforeAppendInOnePatch) {
+  const string& prefix = "remove_and_rebind_in_one_patch/list";
+  EXPECT_EQ(2, config_->GetListSize(prefix));
+  string value;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0/accept", &value));
+  EXPECT_EQ("Control+a", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1/accept", &value));
+  EXPECT_EQ("Control+b", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1/send", &value));
+  EXPECT_EQ("x", value);
+}
+
+TEST_F(RimeConfigRemoveTest, ResolvePostPatchReferenceInOrder) {
+  EXPECT_EQ(2, config_->GetListSize("remove_via_post_patch_reference/list"));
+  string value;
+  EXPECT_TRUE(
+      config_->GetString("remove_via_post_patch_reference/list/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(
+      config_->GetString("remove_via_post_patch_reference/list/@1", &value));
+  EXPECT_EQ("c", value);
+
+  EXPECT_EQ(2, config_->GetListSize("remove_via_post_patch_include/list"));
+  EXPECT_TRUE(
+      config_->GetString("remove_via_post_patch_include/list/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(
+      config_->GetString("remove_via_post_patch_include/list/@1", &value));
+  EXPECT_EQ("c", value);
+}
+
+class RimeConfigRemoveCustomTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override {
+    return "config_remove_custom_test.schema";
+  }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemoveCustomTest, RemoveInCustomPatch) {
+  EXPECT_EQ(3, config_->GetListSize("list_for_remove/items"));
+  string value;
+  EXPECT_TRUE(config_->GetString("list_for_remove/items/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->GetString("list_for_remove/items/@1", &value));
+  EXPECT_EQ("b", value);
+  EXPECT_TRUE(config_->GetString("list_for_remove/items/@2", &value));
+  EXPECT_EQ("c", value);
+
+  EXPECT_EQ(2, config_->GetListSize("list_for_post_patch/items"));
+  EXPECT_TRUE(config_->GetString("list_for_post_patch/items/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->GetString("list_for_post_patch/items/@1", &value));
+  EXPECT_EQ("c", value);
+
+  const string& prefix = "key_binder/bindings";
+  EXPECT_EQ(2, config_->GetListSize(prefix));
+  EXPECT_TRUE(config_->GetString(prefix + "/@0/accept", &value));
+  EXPECT_EQ("period", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1/accept", &value));
+  EXPECT_EQ("comma", value);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1/send", &value));
+  EXPECT_EQ("Page_Down", value);
+}
+
+class RimeConfigRemovePresetTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override {
+    return "config_remove_preset_test.schema";
+  }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new LegacyPresetConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemovePresetTest, RemoveImportedPresetEntries) {
+  const string& prefix = "key_binder/bindings";
+  EXPECT_EQ(2, config_->GetListSize(prefix));
+  string accept;
+  EXPECT_TRUE(config_->GetString(prefix + "/@0/accept", &accept));
+  EXPECT_EQ("Control+c", accept);
+  EXPECT_TRUE(config_->GetString(prefix + "/@1/accept", &accept));
+  EXPECT_EQ("Control+a", accept);
+}
+
+class RimeConfigRemoveInvalidPostTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override {
+    return "config_remove_invalid_post.schema";
+  }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemoveInvalidPostTest, IgnoreNonListPostPatch) {
+  EXPECT_EQ(2, config_->GetListSize("list"));
+  string value;
+  EXPECT_TRUE(config_->GetString("list/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->GetString("list/@1", &value));
+  EXPECT_EQ("b", value);
+}
+
+class RimeConfigRemoveNullPostTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override {
+    return "config_remove_null_post.schema";
+  }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemoveNullPostTest, IgnoreNullPostPatch) {
+  EXPECT_EQ(2, config_->GetListSize("list"));
+}
+
+class RimeConfigRemoveNestedPatchTest : public RimeConfigCompilerTestBase {
+ protected:
+  string test_config_id() const override {
+    return "config_remove_nested_patch.schema";
+  }
+
+  void SetUp() override {
+    component_.reset(new ConfigComponent<ConfigBuilder>([](ConfigBuilder* b) {
+      b->InstallPlugin(new AutoPatchConfigPlugin);
+      b->InstallPlugin(new PostPatchConfigPlugin);
+    }));
+    config_.reset(component_->Create(test_config_id()));
+  }
+};
+
+TEST_F(RimeConfigRemoveNestedPatchTest, IgnoreNestedPatchDirective) {
+  EXPECT_EQ(1, config_->GetListSize("list"));
+  string value;
+  EXPECT_TRUE(config_->GetString("list/@0", &value));
+  EXPECT_EQ("a", value);
+  EXPECT_TRUE(config_->IsNull("root/nested/injected"));
 }

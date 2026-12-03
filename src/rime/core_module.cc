@@ -25,6 +25,7 @@ static void rime_core_initialize() {
         builder->InstallPlugin(new AutoPatchConfigPlugin);
         builder->InstallPlugin(new DefaultConfigPlugin);
         builder->InstallPlugin(new LegacyPresetConfigPlugin);
+        builder->InstallPlugin(new PostPatchConfigPlugin);
         builder->InstallPlugin(new LegacyDictionaryConfigPlugin);
         builder->InstallPlugin(new BuildInfoPlugin);
         builder->InstallPlugin(new SaveOutputPlugin);

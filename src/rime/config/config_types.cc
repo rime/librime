@@ -188,6 +188,10 @@ bool ConfigMap::Set(const string& key, an<ConfigItem> element) {
   return true;
 }
 
+bool ConfigMap::Erase(const string& key) {
+  return map_.erase(key) > 0;
+}
+
 bool ConfigMap::Clear() {
   map_.clear();
   return true;

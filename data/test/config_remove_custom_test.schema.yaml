@@ -1,0 +1,10 @@
+key_binder:
+  bindings:
+    - {when: paging, accept: comma, send: Page_Up}
+    - {when: paging, accept: period, send: Page_Down}
+
+list_for_remove:
+  items: [a, b, c]
+
+list_for_post_patch:
+  items: [a, b, c]

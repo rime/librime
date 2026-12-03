@@ -1,0 +1,37 @@
+# test data for `post_patch` removal tests
+
+remove_list_value:
+  list: [a, b, c]
+
+remove_list_map_subset:
+  list:
+    - {name: a, value: 1}
+    - {name: b, value: 2}
+    - {name: c, value: 3}
+
+remove_list_map_exact:
+  list:
+    - {name: a, value: 1}
+    - {name: b, value: 2}
+
+remove_list_multiple:
+  list: [a, b, c, b]
+
+remove_map_key:
+  map:
+    keep: 1
+    drop: 2
+
+remove_and_append_in_one_patch:
+  list: [a, b, c]
+
+remove_and_rebind_in_one_patch:
+  list:
+    - {accept: Control+a, send: a}
+    - {accept: Control+b, send: b}
+
+remove_via_post_patch_reference:
+  list: [a, b, c]
+
+remove_via_post_patch_include:
+  list: [a, b, c]

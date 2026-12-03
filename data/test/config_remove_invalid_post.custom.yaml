@@ -1,0 +1,2 @@
+post_patch:
+  list/__remove: [b]

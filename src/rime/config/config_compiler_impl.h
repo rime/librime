@@ -56,11 +56,19 @@ struct IncludeReference : Dependency {
 };
 
 struct PatchReference : Dependency {
-  Reference reference;
+  enum class Kind { kRegular, kPostPatch };
 
-  PatchReference(const Reference& r) : reference(r) {}
+  Reference reference;
+  string target_path;
+  Kind kind = Kind::kRegular;
+
+  PatchReference(const Reference& r, Kind kind = Kind::kRegular)
+      : reference(r), kind(kind) {}
   DependencyPriority priority() const override { return kPatch; }
-  string repr() const override { return "Patch(" + reference.repr() + ")"; }
+  string repr() const override {
+    return string(kind == Kind::kPostPatch ? "PostPatch(" : "Patch(") +
+           reference.repr() + ")";
+  }
   bool Resolve(ConfigCompiler* compiler) override;
 };
 
