@@ -25,17 +25,19 @@ bool AutoPatchConfigPlugin::ReviewCompileOutput(ConfigCompiler* compiler,
   auto root_deps = compiler->GetDependencies(resource->resource_id + ":");
   bool apply_custom_patch =
       root_deps.empty() || root_deps.back()->priority() < kPatch;
-  auto patch_resource_id =
+  auto custom_resource_id =
       remove_suffix(resource->resource_id, ".schema") + ".custom";
-  LOG(INFO) << "auto-patch " << resource->resource_id << ":/__patch and "
-            << ":/post_patch: " << patch_resource_id;
+  LOG(INFO) << "auto-patch " << resource->resource_id << " with "
+            << custom_resource_id << ":/patch and " << custom_resource_id
+            << ":/post_patch";
   compiler->Push(resource);
   if (apply_custom_patch) {
     compiler->AddDependency(
-        New<PatchReference>(Reference{patch_resource_id, "patch", true}));
+        New<PatchReference>(Reference{custom_resource_id, "patch", true}));
   }
-  compiler->AddDependency(New<PatchReference>(
-      Reference{patch_resource_id, "post_patch", true}, true));
+  compiler->AddDependency(
+      New<PatchReference>(Reference{custom_resource_id, "post_patch", true},
+                          PatchReference::Kind::kPostPatch));
   compiler->Pop();
   return true;
 }

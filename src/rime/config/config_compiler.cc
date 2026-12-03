@@ -80,9 +80,11 @@ bool PendingChild::Resolve(ConfigCompiler* compiler) {
 static an<ConfigItem> ResolveReference(ConfigCompiler* compiler,
                                        const Reference& reference);
 
+enum class RemoveMode { kIgnore, kApply };
+
 static bool MergeTree(an<ConfigItemRef> target,
                       an<ConfigMap> map,
-                      bool allow_remove);
+                      RemoveMode remove_mode);
 
 inline static bool IsRemoving(const string& key) {
   return key == ConfigCompiler::REMOVE_DIRECTIVE ||
@@ -99,14 +101,14 @@ bool IncludeReference::Resolve(ConfigCompiler* compiler) {
   auto overrides = As<ConfigMap>(**target);
   *target = included;
   if (overrides && !overrides->empty() &&
-      !MergeTree(target, overrides, false)) {
+      !MergeTree(target, overrides, RemoveMode::kIgnore)) {
     LOG(ERROR) << "failed to merge tree: " << reference;
     return false;
   }
   return true;
 }
 
-static bool HasPath(an<ConfigItem> item, const string& path) {
+static bool HasPathIncludingNull(an<ConfigItem> item, const string& path) {
   if (path.empty() || path == "/") {
     return true;
   }
@@ -135,52 +137,67 @@ static bool HasPath(an<ConfigItem> item, const string& path) {
   return true;
 }
 
+static void RegisterPostPatchItem(ConfigCompiler* compiler,
+                                  const Reference& reference,
+                                  const string& target_path,
+                                  const an<ConfigItem>& item) {
+  if (auto patch = As<ConfigMap>(item)) {
+    compiler->RegisterPostPatch(target_path, patch);
+    return;
+  }
+
+  auto patch_path = As<ConfigValue>(item);
+  auto resource = compiler->GetCompiledResource(reference.resource_id);
+  if (!patch_path || !resource) {
+    LOG(WARNING) << "ignoring invalid item in post_patch at " << reference;
+    return;
+  }
+  compiler->Push(resource);
+  auto patch_reference = compiler->CreateReference(patch_path->str());
+  compiler->Pop();
+  auto referenced_patch = ResolveReference(compiler, patch_reference);
+  auto patch = As<ConfigMap>(referenced_patch);
+  if (!patch) {
+    LOG(WARNING) << "ignoring non-map post_patch reference " << patch_reference;
+    return;
+  }
+  compiler->RegisterPostPatch(target_path, patch);
+}
+
+static void RegisterPostPatches(ConfigCompiler* compiler,
+                                const Reference& reference,
+                                const string& target_path,
+                                const an<ConfigItem>& item) {
+  auto patches = As<ConfigList>(item);
+  if (patches) {
+    for (const auto& patch : *patches) {
+      RegisterPostPatchItem(compiler, reference, target_path, patch);
+    }
+    return;
+  }
+  if (item) {
+    LOG(WARNING) << "ignoring post_patch at " << reference
+                 << ": expected a list";
+    return;
+  }
+
+  auto resource = compiler->GetCompiledResource(reference.resource_id);
+  if (!resource ||
+      !HasPathIncludingNull(resource->data->root, reference.local_path)) {
+    return;
+  }
+  LOG(WARNING) << "ignoring post_patch at " << reference << ": expected a list";
+}
+
 bool PatchReference::Resolve(ConfigCompiler* compiler) {
   DLOG(INFO) << "PatchReference::Resolve(reference = " << reference << ")";
   auto item = ResolveReference(compiler, reference);
-  if (!item) {
-    if (post_patch) {
-      auto resource = compiler->GetCompiledResource(reference.resource_id);
-      if (resource && HasPath(resource->data->root, reference.local_path)) {
-        LOG(WARNING) << "ignoring post_patch at " << reference
-                     << ": expected a list";
-        return true;
-      }
-    }
-    return reference.optional;
-  }
-  if (post_patch) {
-    auto patches = As<ConfigList>(item);
-    if (!patches) {
-      LOG(WARNING) << "ignoring post_patch at " << reference
-                   << ": expected a list";
-      return true;
-    }
-    for (const auto& patch_item : *patches) {
-      auto patch = As<ConfigMap>(patch_item);
-      if (patch) {
-        compiler->RegisterPostPatch(target_path, patch);
-        continue;
-      }
-      auto patch_path = As<ConfigValue>(patch_item);
-      auto resource = compiler->GetCompiledResource(reference.resource_id);
-      if (!patch_path || !resource) {
-        LOG(WARNING) << "ignoring invalid item in post_patch at " << reference;
-        continue;
-      }
-      compiler->Push(resource);
-      auto patch_reference = compiler->CreateReference(patch_path->str());
-      compiler->Pop();
-      auto referenced_patch = ResolveReference(compiler, patch_reference);
-      auto referenced_map = As<ConfigMap>(referenced_patch);
-      if (!referenced_map) {
-        LOG(WARNING) << "ignoring non-map post_patch reference "
-                     << patch_reference;
-        continue;
-      }
-      compiler->RegisterPostPatch(target_path, referenced_map);
-    }
+  if (kind == Kind::kPostPatch) {
+    RegisterPostPatches(compiler, reference, target_path, item);
     return true;
+  }
+  if (!item) {
+    return reference.optional;
   }
   if (!Is<ConfigMap>(item)) {
     LOG(ERROR) << "invalid patch at " << reference;
@@ -243,18 +260,18 @@ static bool EditNode(an<ConfigItemRef> target,
                      const string& key,
                      const an<ConfigItem>& value,
                      bool merge_tree,
-                     bool allow_remove);
+                     RemoveMode remove_mode);
 
 static bool MergeTree(an<ConfigItemRef> target,
                       an<ConfigMap> map,
-                      bool allow_remove) {
+                      RemoveMode remove_mode) {
   if (!map)
     return false;
   // NOTE: the referenced content of target can be any type
   for (ConfigMap::Iterator iter = map->begin(); iter != map->end(); ++iter) {
     const auto& key = iter->first;
     const auto& value = iter->second;
-    if (!EditNode(target, key, value, true, allow_remove)) {
+    if (!EditNode(target, key, value, true, remove_mode)) {
       LOG(ERROR) << "error merging branch " << key;
       return false;
     }
@@ -330,13 +347,7 @@ inline static string StripRemoveOperator(const string& key) {
     return "";
   }
   string suffix = "/" + directive;
-  if (boost::ends_with(key, suffix)) {
-    return key.substr(0, key.size() - suffix.size());
-  }
-  if (boost::ends_with(key, directive)) {
-    return key.substr(0, key.size() - directive.size());
-  }
-  return key;
+  return key.substr(0, key.size() - suffix.size());
 }
 
 // Matches an actual node against a removal pattern. Scalars and lists must
@@ -442,9 +453,10 @@ static bool EditNode(an<ConfigItemRef> head,
                      const string& key,
                      const an<ConfigItem>& value,
                      bool merge_tree,
-                     bool allow_remove) {
+                     RemoveMode remove_mode) {
   DLOG(INFO) << "edit node: " << key << ", merge_tree: " << merge_tree
-             << ", allow_remove: " << allow_remove;
+             << ", remove_mode: "
+             << (remove_mode == RemoveMode::kApply ? "apply" : "ignore");
   auto indexed_append = ParseIndexedAppend(key);
   bool removing = IsRemoving(key);
   bool appending = !removing && IsAppending(key, indexed_append);
@@ -454,7 +466,7 @@ static bool EditNode(an<ConfigItemRef> head,
                     : StripOperator(key, appending || merging, indexed_append);
   DLOG(INFO) << "removing: " << removing << ", appending: " << appending
              << ", merging: " << merging << ", path: " << path;
-  if (removing && !allow_remove) {
+  if (removing && remove_mode == RemoveMode::kIgnore) {
     LOG(WARNING) << "ignoring __remove outside post_patch: " << key;
     return true;
   }
@@ -474,7 +486,7 @@ static bool EditNode(an<ConfigItemRef> head,
            (appending &&
             (AppendToString(target, As<ConfigValue>(value)) ||
              AppendToList(target, As<ConfigList>(value), indexed_append))) ||
-           (merging && MergeTree(target, As<ConfigMap>(value), allow_remove));
+           (merging && MergeTree(target, As<ConfigMap>(value), remove_mode));
   } else {
     DLOG(INFO) << "writer: overwriting node";
     *target = value;
@@ -489,7 +501,7 @@ bool PatchLiteral::Resolve(ConfigCompiler*) {
     const auto& key = entry.first;
     const auto& value = entry.second;
     LOG(INFO) << "patching " << key;
-    if (!EditNode(target, key, value, false, false)) {
+    if (!EditNode(target, key, value, false, RemoveMode::kIgnore)) {
       LOG(ERROR) << "error applying patch to " << key;
       success = false;
     }
@@ -515,7 +527,9 @@ void ConfigDependencyGraph::Add(an<Dependency> dependency) {
   const auto& target = node_stack.back();
   dependency->TargetedAt(target);
   auto target_path = ConfigData::JoinPath(key_stack);
-  dependency->target_path = target_path;
+  if (auto patch = dynamic_cast<PatchReference*>(dependency.get())) {
+    patch->target_path = target_path;
+  }
   auto& target_deps = deps[target_path];
   bool target_was_pending = !target_deps.empty();
   InsertByPriority(target_deps, dependency);
@@ -628,7 +642,8 @@ void ConfigCompiler::ApplyPostPatches() {
       continue;
     }
     for (const auto& entry : *post_patch.patch) {
-      if (!EditNode(target, entry.first, entry.second, false, true)) {
+      if (!EditNode(target, entry.first, entry.second, false,
+                    RemoveMode::kApply)) {
         LOG(ERROR) << "error applying post_patch to " << entry.first;
       }
     }

@@ -143,13 +143,6 @@ bool ConfigList::Append(an<ConfigItem> element) {
   return true;
 }
 
-bool ConfigList::Erase(size_t i) {
-  if (i >= seq_.size())
-    return false;
-  seq_.erase(seq_.begin() + i);
-  return true;
-}
-
 bool ConfigList::Resize(size_t size) {
   seq_.resize(size);
   return true;
