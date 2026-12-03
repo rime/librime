@@ -128,6 +128,10 @@ bool Memory::ProcessSegmentOnCommit(CommitEntry& commit_entry,
 void Memory::OnCommit(Context* ctx) {
   if (!user_dict_ || user_dict_->readonly())
     return;
+  // set by the frontend for input fields that ask not to be learned from,
+  // e.g. password fields or private browsing windows.
+  if (ctx->get_option("private_mode"))
+    return;
   StartSession();
   CommitEntry commit_entry(this);
   for (auto& seg : ctx->composition()) {
