@@ -12,7 +12,7 @@ namespace rime {
 class ConfigCompiler;
 struct ConfigResource;
 
-class ConfigCompilerPlugin {
+class RIME_DLL ConfigCompilerPlugin {
  public:
   typedef bool Review(ConfigCompiler* compiler, an<ConfigResource> resource);
 
@@ -22,7 +22,7 @@ class ConfigCompilerPlugin {
   virtual Review ReviewLinkOutput = 0;
 };
 
-class AutoPatchConfigPlugin : public ConfigCompilerPlugin {
+class RIME_DLL AutoPatchConfigPlugin : public ConfigCompilerPlugin {
  public:
   Review ReviewCompileOutput;
   Review ReviewLinkOutput;
@@ -34,13 +34,13 @@ class DefaultConfigPlugin : public ConfigCompilerPlugin {
   Review ReviewLinkOutput;
 };
 
-class LegacyPresetConfigPlugin : public ConfigCompilerPlugin {
+class RIME_DLL LegacyPresetConfigPlugin : public ConfigCompilerPlugin {
  public:
   Review ReviewCompileOutput;
   Review ReviewLinkOutput;
 };
 
-class PostPatchConfigPlugin : public ConfigCompilerPlugin {
+class RIME_DLL PostPatchConfigPlugin : public ConfigCompilerPlugin {
  public:
   Review ReviewCompileOutput;
   Review ReviewLinkOutput;

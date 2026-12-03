@@ -141,7 +141,7 @@ class ConfigBuilder {
   RIME_DLL virtual ~ConfigBuilder();
   RIME_DLL an<ConfigData> LoadConfig(ResourceResolver* resource_resolver,
                                      const string& config_id);
-  void InstallPlugin(ConfigCompilerPlugin* plugin);
+  RIME_DLL void InstallPlugin(ConfigCompilerPlugin* plugin);
   bool ApplyPlugins(ConfigCompiler* compiler, an<ConfigResource> resource);
 
  private:
