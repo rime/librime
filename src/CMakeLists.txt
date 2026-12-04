@@ -64,6 +64,11 @@ if(MINGW)
   list(APPEND rime_core_deps wsock32 ws2_32 bcrypt)
 endif()
 
+if(ANDROID AND ENABLE_LOGGING)
+  # __android_log_write() from <android/log.h> is provided by liblog.
+  list(APPEND rime_core_deps log)
+endif()
+
 if(BUILD_SEPARATE_LIBS)
   set(rime_deps ${rime_core_deps})
 else()

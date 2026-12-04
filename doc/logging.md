@@ -48,3 +48,15 @@ of `CHECK()` and `LOG(FATAL)`; a sink does not terminate the process itself.
 
 When librime is built with `ENABLE_LOGGING=OFF`, these functions remain
 available and do nothing.
+
+## Android
+
+On Android the built-in sink also writes every record to logcat through
+`__android_log_write()`, which lives in `liblog`.  The CMake build links `log`
+automatically, so a frontend that builds librime in-tree needs nothing extra.
+A frontend that links a prebuilt `librime.a` must add `log` to its own link
+line, after the archive:
+
+```cmake
+target_link_libraries(my_jni_lib rime log)
+```
