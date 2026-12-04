@@ -248,6 +248,30 @@ typedef void (*RimeNotificationHandler)(void* context_object,
                                         const char* message_value);
 
 /*!
+ *  Severity of a log record passed to a RimeLogHandler.
+ */
+typedef enum {
+  RIME_LOG_INFO = 0,
+  RIME_LOG_WARNING = 1,
+  RIME_LOG_ERROR = 2,
+  RIME_LOG_FATAL = 3
+} RimeLogLevel;
+
+/*!
+ *  Receives librime's log records.  Register with RimeSetLogHandler() to route
+ *  them into the host's own logging system.  file is the source file name,
+ *  line the source line, and message the fully formatted message.
+ *
+ *  The handler may be called from any thread.  A FATAL record is followed by
+ *  abort().
+ */
+typedef void (*RimeLogHandler)(void* user_data,
+                               RimeLogLevel level,
+                               const char* file,
+                               int line,
+                               const char* message);
+
+/*!
  *  Extend the structure to publish custom data/functions in your specific
  * module
  */
@@ -266,6 +290,12 @@ typedef struct rime_module_t {
 
 RIME_API Bool RimeRegisterModule(RimeModule* module);
 RIME_API RimeModule* RimeFindModule(const char* module_name);
+
+/*!
+ *  Route librime's log records to handler.  Passing NULL restores librime's
+ *  built-in log backend.  May be called before RimeSetup().
+ */
+RIME_API void RimeSetLogHandler(RimeLogHandler handler, void* user_data);
 
 /*! The API structure
  *  RimeApi is for rime v1.0+
@@ -525,6 +555,9 @@ typedef struct RIME_FLAVORED(rime_api_t) {
                                 RimeCandidatePreview* preview);
   //! free a RimeCandidatePreview filled by get_candidate_preview
   Bool (*free_candidate_preview)(RimeCandidatePreview* preview);
+
+  //! route log records to a handler; NULL restores the built-in backend
+  void (*set_log_handler)(RimeLogHandler handler, void* user_data);
 } RIME_FLAVORED(RimeApi);
 
 //! API entry

@@ -64,6 +64,11 @@ if(MINGW)
   list(APPEND rime_core_deps wsock32 ws2_32 bcrypt)
 endif()
 
+if(ANDROID AND ENABLE_LOGGING)
+  # __android_log_write() from <android/log.h> is provided by liblog.
+  list(APPEND rime_core_deps log)
+endif()
+
 if(BUILD_SEPARATE_LIBS)
   set(rime_deps ${rime_core_deps})
 else()
@@ -118,11 +123,6 @@ else()
   install(TARGETS rime-static ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
 
-if(ENABLE_LOGGING)
-  # Keep spdlog out of the public include/link interface.  CMake still
-  # propagates it as a link-only dependency for static builds.
-  target_link_libraries(${rime_library} PRIVATE spdlog::spdlog)
-endif()
 if(DEFINED RIME_SETUP_EXTRA_MODULES)
   target_compile_definitions(${rime_library} PRIVATE
     "RIME_EXTRA_MODULES=${RIME_SETUP_EXTRA_MODULES}")
