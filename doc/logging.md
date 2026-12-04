@@ -51,8 +51,18 @@ available and do nothing.
 
 ## Android
 
-On Android the built-in sink also writes every record to logcat through
-`__android_log_write()`, which lives in `liblog`.  The CMake build links `log`
+On Android the built-in sink also writes every record to logcat.  Only the
+message text is passed to `__android_log_write()`: the severity becomes the
+logcat priority, the application name becomes the tag, and logcat adds the
+timestamp, pid and thread itself.  What is printed is therefore controlled by
+logcat, not by librime:
+
+```
+adb logcat -v threadtime -s rime.test:V     # logcat's own fields
+adb logcat -s rime.test:W                   # WARNING and above only
+```
+
+`__android_log_write()` lives in `liblog`; the CMake build links `log`
 automatically, so a frontend that builds librime in-tree needs nothing extra.
 A frontend that links a prebuilt `librime.a` must add `log` to its own link
 line, after the archive:
