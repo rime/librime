@@ -370,22 +370,28 @@ class DefaultLogSink : public LogSink {
            const char* file,
            int line,
            const std::string& message) override {
-    const std::string formatted =
-        FormatLine(app_name_, severity, file, line, message);
     const int rank = SeverityRank(severity);
 
     std::lock_guard<std::mutex> lock(mutex_);
-    for (int i = 0; i < kSeverityFileCount; ++i) {
-      // A message is written to its own severity file and to every
-      // lower-severity file, just like glog's LogToAllLogfiles().
-      if (rank >= i)
-        WriteToFile(i, formatted);
+    const bool to_stderr =
+        stderr_enabled_ && (stderr_all_ || rank >= kErrorRank);
+    // logcat stamps its own time, pid, tag and priority, so it receives the
+    // bare message; the formatted line is only built for files and stderr.
+    if (file_logging_ || to_stderr) {
+      const std::string formatted =
+          FormatLine(app_name_, severity, file, line, message);
+      for (int i = 0; i < kSeverityFileCount; ++i) {
+        // A message is written to its own severity file and to every
+        // lower-severity file, just like glog's LogToAllLogfiles().
+        if (rank >= i)
+          WriteToFile(i, formatted);
+      }
+      if (to_stderr)
+        WriteStderr(severity, formatted);
     }
 #ifdef __ANDROID__
-    WriteLogcat(severity, formatted);
+    WriteLogcat(severity, message);
 #endif
-    if (stderr_enabled_ && (stderr_all_ || rank >= kErrorRank))
-      WriteStderr(severity, formatted);
     // glog flushes WARNING and above immediately (--logbuflevel defaults to 0).
     if (rank >= kWarningRank)
       FlushLocked();
@@ -446,7 +452,10 @@ class DefaultLogSink : public LogSink {
   }
 
 #ifdef __ANDROID__
-  void WriteLogcat(LogSeverity severity, const std::string& line) {
+  // logcat takes the priority from the call and adds its own timestamp, pid
+  // and tag, so only the message text is passed; a caller selects the printed
+  // fields with `adb logcat -v` and filters with `-s` or the priority.
+  void WriteLogcat(LogSeverity severity, const std::string& message) {
     int priority = ANDROID_LOG_INFO;
     switch (severity) {
       case LogSeverity::Info:
@@ -462,7 +471,7 @@ class DefaultLogSink : public LogSink {
         priority = ANDROID_LOG_FATAL;
         break;
     }
-    __android_log_write(priority, app_name_.c_str(), line.c_str());
+    __android_log_write(priority, app_name_.c_str(), message.c_str());
   }
 #endif
 
