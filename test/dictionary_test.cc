@@ -6,6 +6,7 @@
 //
 #include <gtest/gtest.h>
 #include <memory>
+#include <string_view>
 #include <rime/common.h>
 #include <rime/algo/encoder.h>
 #include <rime/algo/syllabifier.h>
@@ -66,6 +67,46 @@ TEST_F(RimeDictionaryTest, PredictiveLookup) {
   rime::RawCode raw_code;
   ASSERT_TRUE(dict_->Decode(it.Peek()->code, &raw_code));
   EXPECT_EQ("za", raw_code.ToString());
+}
+
+TEST_F(RimeDictionaryTest, LookupWordsAcceptsStringView) {
+  ASSERT_TRUE(dict_->loaded());
+  // A view into a larger buffer is looked up like a standalone string.
+  const rime::string buffer = "xxzhongyy";
+  std::string_view code(buffer.data() + 2, 5);
+  rime::DictEntryIterator it;
+  EXPECT_EQ(1u, dict_->LookupWords(&it, code, false));
+  ASSERT_FALSE(it.exhausted());
+  EXPECT_EQ("\xe4\xb8\xad", it.Peek()->text);  // 中
+}
+
+TEST_F(RimeDictionaryTest, PredictiveLookupFromInputPrefixView) {
+  ASSERT_TRUE(dict_->loaded());
+  // The sentence translator hands the dictionary views of the current input,
+  // so predictive lookups must work on prefixes that are not NUL-terminated.
+  const rime::string input = "zheshiyigebijiaochangdeshurufa";
+  std::string_view active_input(input);
+  rime::DictEntryIterator it;
+  EXPECT_GT(dict_->LookupWords(&it, active_input.substr(0, 1), true), 0u);
+  ASSERT_FALSE(it.exhausted());
+  EXPECT_FALSE(it.Peek()->text.empty());
+}
+
+TEST_F(RimeDictionaryTest, LookupWordsIgnoresEmptyCode) {
+  // Darts reads a zero length as "NUL-terminated", so an empty view must be
+  // rejected before it reaches the trie.
+  const rime::string code = "zhong";
+  // A zero-length view that still points at "zhong": Darts would resolve it.
+  const std::string_view empty_prefix = std::string_view(code).substr(0, 0);
+  ASSERT_EQ(code.data(), empty_prefix.data());
+  rime::DictEntryIterator prefix;
+  EXPECT_EQ(0u, dict_->LookupWords(&prefix, empty_prefix, false));
+  EXPECT_TRUE(prefix.exhausted());
+
+  // A default-constructed view has no data pointer at all.
+  rime::DictEntryIterator it;
+  EXPECT_EQ(0u, dict_->LookupWords(&it, std::string_view(), false));
+  EXPECT_TRUE(it.exhausted());
 }
 
 TEST_F(RimeDictionaryTest, ScriptLookup) {

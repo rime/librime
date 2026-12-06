@@ -374,7 +374,7 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
 }
 
 size_t Dictionary::LookupWords(DictEntryIterator* result,
-                               const string& str_code,
+                               std::string_view str_code,
                                bool predictive,
                                size_t expand_search_limit,
                                const hash_set<string>* blacklist) {
