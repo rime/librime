@@ -428,8 +428,8 @@ string ScriptSyllabifier::GetPreeditString(const Phrase& cand) const {
                            delimiters.find(output[len - 1]) == string::npos) {
                          output += delimiters.at(0);
                        }
-                       output +=
-                           input_.substr(current_pos, next_pos - current_pos);
+                       output.append(input_, current_pos,
+                                     next_pos - current_pos);
                        lengths.push(len);
                      },
                      [&](SyllabifyTask* /*task*/, size_t /*depth*/) {

@@ -22,7 +22,7 @@ class Engine;
 class PunctConfig {
  public:
   void LoadConfig(Engine* engine, bool load_symbols = false);
-  an<ConfigItem> GetPunctDefinition(string key);
+  an<ConfigItem> GetPunctDefinition(const string& key);
 
   bool has_digit_separators() const { return !digit_separators_.empty(); }
   bool is_digit_separator(char ch) const {
