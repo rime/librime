@@ -41,30 +41,34 @@ Preedit Composition::GetPreedit(const string& full_input,
       } else {  // raw input
         end = at(i).end;
         if (!at(i).HasTag("phony")) {
-          preedit.text += input_.substr(start, end - start);
+          preedit.text.append(input_, start, end - start);
         }
       }
     } else {  // highlighted
       preedit.sel_start = preedit.text.length();
       preedit.sel_end = string::npos;
-      if (cand && !cand->preedit().empty()) {
+      // Fetch the candidate preedit once: it is returned by value and would
+      // otherwise be built again for every use below.
+      const string cand_preedit = cand ? cand->preedit() : string();
+      if (!cand_preedit.empty()) {
         end = cand->end();
-        auto caret_placeholder = cand->preedit().find('\t');
+        auto caret_placeholder = cand_preedit.find('\t');
         if (caret_placeholder != string::npos) {
-          preedit.text += cand->preedit().substr(0, caret_placeholder);
+          preedit.text.append(cand_preedit, 0, caret_placeholder);
           // the part after caret is considered prompt string,
           // show it only when the caret is at the end of input.
           if (caret_pos == end && end == full_input.length()) {
             preedit.sel_end = preedit.sel_start + caret_placeholder;
             preedit.caret_pos = preedit.sel_end;
-            preedit.text += cand->preedit().substr(caret_placeholder + 1);
+            preedit.text.append(cand_preedit, caret_placeholder + 1,
+                                string::npos);
           }
         } else {
-          preedit.text += cand->preedit();
+          preedit.text += cand_preedit;
         }
       } else {
         end = at(i).end;
-        preedit.text += input_.substr(start, end - start);
+        preedit.text.append(input_, start, end - start);
       }
       if (preedit.sel_end == string::npos) {
         preedit.sel_end = preedit.text.length();
@@ -72,14 +76,14 @@ Preedit Composition::GetPreedit(const string& full_input,
     }
   }
   if (end < input_.length()) {
-    preedit.text += input_.substr(end);
+    preedit.text.append(input_, end, string::npos);
     end = input_.length();
   }
   if (preedit.caret_pos == string::npos) {
     preedit.caret_pos = preedit.text.length();
   }
   if (end < full_input.length()) {
-    preedit.text += full_input.substr(end);
+    preedit.text.append(full_input, end, string::npos);
   }
   // insert soft cursor and prompt string.
   auto prompt = caret + GetPrompt();
@@ -109,12 +113,12 @@ string Composition::GetCommitText() const {
     } else {
       end = seg.end;
       if (!seg.HasTag("phony")) {
-        result += input_.substr(seg.start, seg.end - seg.start);
+        result.append(input_, seg.start, seg.end - seg.start);
       }
     }
   }
   if (input_.length() > end) {
-    result += input_.substr(end);
+    result.append(input_, end, string::npos);
   }
   return result;
 }
@@ -128,15 +132,19 @@ string Composition::GetScriptText(bool keep_selection) const {
     start = end;
     end = cand ? cand->end() : seg.end;
     if (keep_selection && cand && !cand->text().empty() &&
-        seg.status >= Segment::kSelected)
+        seg.status >= Segment::kSelected) {
       result += cand->text();
-    else if (cand && !cand->preedit().empty())
-      result += boost::erase_first_copy(cand->preedit(), "\t");
-    else if (!seg.HasTag("phony"))
-      result += input_.substr(start, end - start);
+    } else {
+      // preedit() returns by value; keep one copy per segment.
+      const string cand_preedit = cand ? cand->preedit() : string();
+      if (!cand_preedit.empty())
+        result += boost::erase_first_copy(cand_preedit, "\t");
+      else if (!seg.HasTag("phony"))
+        result.append(input_, start, end - start);
+    }
   }
   if (input_.length() > end) {
-    result += input_.substr(end);
+    result.append(input_, end, string::npos);
   }
   return result;
 }
@@ -157,7 +165,7 @@ string Composition::GetDebugText() const {
       }
       result += "}";
     }
-    result += input_.substr(seg.start, seg.end - seg.start);
+    result.append(input_, seg.start, seg.end - seg.start);
     if (auto cand = seg.GetSelectedCandidate()) {
       result += "=>";
       result += cand->text();
@@ -202,7 +210,7 @@ Composition::CandidatePreview Composition::GetCandidatePreview(
     if (auto cand = seg.GetSelectedCandidate()) {
       before += cand->text();
     } else {
-      before += input_.substr(seg.start, seg.end - seg.start);
+      before.append(input_, seg.start, seg.end - seg.start);
     }
   }
   preview.text_before_selection = before;
@@ -217,13 +225,14 @@ Composition::CandidatePreview Composition::GetCandidatePreview(
     }
   }
   if (segment_text.empty()) {
-    segment_text =
-        input_.substr(current_seg.start, current_seg.end - current_seg.start);
+    segment_text.assign(input_, current_seg.start,
+                        current_seg.end - current_seg.start);
   }
   preview.selected_text = segment_text;
 
   if (source.length() > candidate_end_pos) {
-    preview.text_after_selection = source.substr(candidate_end_pos);
+    preview.text_after_selection.assign(source, candidate_end_pos,
+                                        string::npos);
   }
   return preview;
 }
