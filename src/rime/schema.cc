@@ -34,6 +34,14 @@ void Schema::FetchUsefulConfigItems() {
     page_size_ = 5;
   }
   config_->GetString("menu/alternative_select_keys", &select_keys_);
+  if (an<ConfigList> labels =
+          config_->GetList("menu/alternative_select_labels")) {
+    select_labels_.reserve(labels->size());
+    for (size_t i = 0; i < labels->size(); ++i) {
+      an<ConfigValue> value = labels->GetValueAt(i);
+      select_labels_.push_back(value ? value->str() : string());
+    }
+  }
   config_->GetBool("menu/page_down_cycle", &page_down_cycle_);
 }
 

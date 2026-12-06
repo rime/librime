@@ -5,6 +5,7 @@
 // 2013-04-18 GONG Chen <chen.sst@gmail.com>
 //
 #include <boost/algorithm/string.hpp>
+#include <cctype>
 #include <rime/dict/table_db.h>
 #include <rime/dict/user_db.h>
 
@@ -15,19 +16,25 @@
 
 namespace rime {
 
-static bool rime_table_entry_parser(const Tsv& row,
+static bool rime_table_entry_parser(const TsvView& row,
                                     string* key,
                                     string* value) {
   if (row.size() < 2 || row[0].empty() || row[1].empty()) {
     return false;
   }
-  string code(row[1]);
-  boost::algorithm::trim(code);
-  *key = code + " \t" + row[0];
+  std::string_view code = row[1];
+  while (!code.empty() &&
+         std::isspace(static_cast<unsigned char>(code.front())))
+    code.remove_prefix(1);
+  while (!code.empty() && std::isspace(static_cast<unsigned char>(code.back())))
+    code.remove_suffix(1);
+  key->assign(code);
+  key->append(" \t");
+  key->append(row[0]);
   UserDbValue v;
   if (row.size() >= 3 && !row[2].empty()) {
     try {
-      v.commits = std::stoi(row[2]);
+      v.commits = std::stoi(string(row[2]));
       const double kS = 1e8;
       v.dee = (v.commits + 1) / kS;
     } catch (...) {

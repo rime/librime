@@ -68,17 +68,20 @@ string UserDb::snapshot_extension() {
 
 // key ::= code <space> <Tab> phrase
 
-static bool userdb_entry_parser(const Tsv& row, string* key, string* value) {
+static bool userdb_entry_parser(const TsvView& row,
+                                string* key,
+                                string* value) {
   if (row.size() < 2 || row[0].empty() || row[1].empty()) {
     return false;
   }
-  string code(row[0]);
-  // fix invalid keys created by a buggy version
-  if (code[code.length() - 1] != ' ')
-    code += ' ';
-  *key = code + "\t" + row[1];
+  // Fix keys written by a buggy version without the trailing space.
+  key->assign(row[0]);
+  if (key->back() != ' ')
+    key->push_back(' ');
+  key->push_back('\t');
+  key->append(row[1]);
   if (row.size() >= 3)
-    *value = row[2];
+    value->assign(row[2]);
   else
     value->clear();
   return true;
