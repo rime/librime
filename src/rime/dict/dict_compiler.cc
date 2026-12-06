@@ -10,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <string_view>
 #include <rime/algo/algebra.h>
 #include <rime/algo/utilities.h>
 #include <rime/dict/corrector.h>
@@ -44,15 +45,15 @@ bool DetectAllSingleSyllable(const EntryCollector& collector) {
 }
 
 void BuildSyllableIdMap(const Syllabary& syllabary,
-                        map<string, SyllableId>* syllable_to_id) {
+                        map<string, SyllableId, std::less<>>* syllable_to_id) {
   SyllableId syllable_id = 0;
   for (const auto& syllable : syllabary) {
     (*syllable_to_id)[syllable] = syllable_id++;
   }
 }
 
-bool GetSyllableId(const map<string, SyllableId>& syllable_to_id,
-                   const string& syllable,
+bool GetSyllableId(const map<string, SyllableId, std::less<>>& syllable_to_id,
+                   std::string_view syllable,
                    SyllableId* id) {
   auto it = syllable_to_id.find(syllable);
   if (it == syllable_to_id.end()) {
@@ -63,9 +64,10 @@ bool GetSyllableId(const map<string, SyllableId>& syllable_to_id,
   return true;
 }
 
-bool FillCompactEntries(EntryCollector& collector,
-                        const map<string, SyllableId>& syllable_to_id,
-                        CompactDictEntryList* compact) {
+bool FillCompactEntries(
+    EntryCollector& collector,
+    const map<string, SyllableId, std::less<>>& syllable_to_id,
+    CompactDictEntryList* compact) {
   compact->text.reserve(collector.total_text_bytes);
   compact->entries.reserve(collector.entries.size());
   // Consume collected entries from the front so the deque can release its
@@ -84,7 +86,7 @@ bool FillCompactEntries(EntryCollector& collector,
       return false;
     }
     SyllableId syllable_id = 0;
-    if (!GetSyllableId(syllable_to_id, std::string(syllable), &syllable_id))
+    if (!GetSyllableId(syllable_to_id, syllable, &syllable_id))
       return false;
     compact->entries.push_back(
         {compact->text.size(), text_length, syllable_id,
@@ -95,21 +97,29 @@ bool FillCompactEntries(EntryCollector& collector,
   return true;
 }
 
-bool FillVocabularyEntries(EntryCollector& collector,
-                           const map<string, SyllableId>& syllable_to_id,
-                           Vocabulary* vocabulary) {
+bool FillVocabularyEntries(
+    EntryCollector& collector,
+    const map<string, SyllableId, std::less<>>& syllable_to_id,
+    Vocabulary* vocabulary) {
   // Consume collected entries from the front so the deque can release its
   // memory while the vocabulary grows.
   while (!collector.entries.empty()) {
     auto& entry = collector.entries.front();
-    RawCode raw_code;
-    raw_code.FromStringView(entry.code);
+    // The syllable map supports heterogeneous lookup, so the code can be
+    // tokenized in place instead of going through a RawCode.
     Code code;
-    for (const auto& syllable : raw_code) {
+    std::string_view code_str(entry.code);
+    size_t pos = code_str.find_first_not_of(' ');
+    while (pos != std::string_view::npos) {
+      size_t end = code_str.find(' ', pos);
+      if (end == std::string_view::npos)
+        end = code_str.size();
       SyllableId syllable_id = 0;
-      if (!GetSyllableId(syllable_to_id, syllable, &syllable_id))
+      if (!GetSyllableId(syllable_to_id, code_str.substr(pos, end - pos),
+                         &syllable_id))
         return false;
       code.push_back(syllable_id);
+      pos = code_str.find_first_not_of(' ', end);
     }
     auto* entries = vocabulary->LocateEntries(code);
     if (entries) {
@@ -170,7 +180,7 @@ bool BuildCompactTable(Table* table,
                        uint32_t dict_file_checksum,
                        bool build_reverse,
                        CompactDictEntryList* reverse_entries) {
-  map<string, SyllableId> syllable_to_id;
+  map<string, SyllableId, std::less<>> syllable_to_id;
   BuildSyllableIdMap(collector.syllabary, &syllable_to_id);
   CompactDictEntryList compact_entries;
   if (!FillCompactEntries(collector, syllable_to_id, &compact_entries))
@@ -198,7 +208,7 @@ bool BuildVocabularyTable(Table* table,
                           uint32_t dict_file_checksum,
                           bool build_reverse,
                           CompactDictEntryList* reverse_entries) {
-  map<string, SyllableId> syllable_to_id;
+  map<string, SyllableId, std::less<>> syllable_to_id;
   BuildSyllableIdMap(collector.syllabary, &syllable_to_id);
   Vocabulary vocabulary;
   if (!FillVocabularyEntries(collector, syllable_to_id, &vocabulary))

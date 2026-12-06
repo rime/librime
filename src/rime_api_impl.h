@@ -264,14 +264,11 @@ RIME_DEPRECATED Bool RimeGetContext(RimeSessionId session_id,
           context->menu.select_keys = new char[select_keys.length() + 1];
           std::strcpy(context->menu.select_keys, select_keys.c_str());
         }
-        Config* config = schema->config();
-        an<ConfigList> select_labels =
-            config->GetList("menu/alternative_select_labels");
-        if (select_labels && (size_t)page_size <= select_labels->size()) {
+        const vector<string>& select_labels = schema->select_labels();
+        if ((size_t)page_size <= select_labels.size()) {
           context->select_labels = new char*[page_size];
           for (size_t i = 0; i < (size_t)page_size; ++i) {
-            an<ConfigValue> value = select_labels->GetValueAt(i);
-            string label = value->str();
+            const string& label = select_labels[i];
             context->select_labels[i] = new char[label.length() + 1];
             std::strcpy(context->select_labels[i], label.c_str());
           }

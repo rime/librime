@@ -12,6 +12,24 @@
 
 namespace rime {
 
+namespace {
+
+void SplitLine(std::string_view line, TsvView* row) {
+  row->clear();
+  size_t start = 0;
+  while (true) {
+    size_t end = line.find('\t', start);
+    row->push_back(line.substr(start, end == std::string_view::npos
+                                          ? std::string_view::npos
+                                          : end - start));
+    if (end == std::string_view::npos)
+      break;
+    start = end + 1;
+  }
+}
+
+}  // namespace
+
 int TsvReader::operator()(Sink* sink) {
   if (!sink)
     return 0;
@@ -20,7 +38,7 @@ int TsvReader::operator()(Sink* sink) {
   string line;
   string key;
   string value;
-  Tsv row;
+  TsvView row;
   int line_no = 0;
   int num_entries = 0;
   bool enable_comment = true;
@@ -34,8 +52,8 @@ int TsvReader::operator()(Sink* sink) {
       if (boost::starts_with(line, "#@")) {
         // metadata
         line.erase(0, 2);
-        boost::algorithm::split(row, line, boost::algorithm::is_any_of("\t"));
-        if (row.size() != 2 || !sink->MetaPut(row[0], row[1])) {
+        SplitLine(line, &row);
+        if (row.size() != 2 || !sink->MetaPut(string(row[0]), string(row[1]))) {
           LOG(WARNING) << "invalid metadata at line " << line_no
                        << " in file: " << file_path_ << ".";
         }
@@ -46,7 +64,7 @@ int TsvReader::operator()(Sink* sink) {
       continue;
     }
     // read a tsv entry
-    boost::algorithm::split(row, line, boost::algorithm::is_any_of("\t"));
+    SplitLine(line, &row);
     if (!parser_(row, &key, &value) || !sink->Put(key, value)) {
       LOG(WARNING) << "invalid entry at line " << line_no
                    << " in file: " << file_path_ << ".";
