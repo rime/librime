@@ -277,11 +277,18 @@ bool Prism::Build(const Syllabary& syllabary,
 }
 
 bool Prism::HasKey(std::string_view key) {
+  if (key.empty())  // Darts reads a zero length as NUL-terminated; see GetValue
+    return false;
   int value = trie_->exactMatchSearch<int>(key.data(), key.length());
   return value != -1;
 }
 
 bool Prism::GetValue(std::string_view key, int* value) const {
+  // Darts reads a zero length as "NUL-terminated", which would run off a
+  // default-constructed view and would resolve "zhong" for a zero-length view
+  // of it. An empty key matches nothing.
+  if (!value || key.empty())
+    return false;
   int result = trie_->exactMatchSearch<int>(key.data(), key.length());
   if (result == -1) {
     return false;

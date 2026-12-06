@@ -8,6 +8,7 @@
 #include <boost/range/adaptor/reversed.hpp>
 #include <cmath>
 #include <memory>
+#include <string_view>
 #include <utf8.h>
 #include <rime/candidate.h>
 #include <rime/common.h>
@@ -521,7 +522,7 @@ bool SentenceTranslation::PreferUserPhrase() const {
 }
 
 inline static size_t consume_trailing_delimiters(size_t pos,
-                                                 const string& input,
+                                                 std::string_view input,
                                                  const string& delimiters) {
   while (pos < input.length() && delimiters.find(input[pos]) != string::npos) {
     ++pos;
@@ -555,8 +556,16 @@ an<Translation> TableTranslator::MakeSentence(const string& input,
     // find next reachable vertex in word graph
     if (!vertices.contains(start_pos))
       continue;
-    string active_input = input.substr(start_pos);
-    string active_key = active_input + ' ';
+    // A view suffices: the prefixes below are consumed synchronously by the
+    // dictionary lookups, so no temporary string has to be built for them.
+    std::string_view active_input(input);
+    active_input.remove_prefix(start_pos);
+    // The resume key comparison needs a NUL-terminated key with a trailing
+    // space; reserve once so appending it cannot reallocate.
+    string active_key;
+    active_key.reserve(active_input.size() + 1);
+    active_key.assign(active_input);
+    active_key += ' ';
     auto& same_start_pos = graph[start_pos];
     // lookup dictionaries
     if (user_dict_ && user_dict_->loaded()) {
@@ -570,7 +579,7 @@ an<Translation> TableTranslator::MakeSentence(const string& input,
         DLOG(INFO) << "active input: " << active_input << "[0, " << len << ")";
         UserDictEntryIterator uter;
         string resume_key;
-        string key = active_input.substr(0, len);
+        string key(active_input.substr(0, len));
         user_dict_->LookupWords(&uter, key, false, 0, &resume_key);
         if (filter_by_charset) {
           uter.AddFilter(CharsetFilter::FilterDictEntry);
@@ -608,7 +617,7 @@ an<Translation> TableTranslator::MakeSentence(const string& input,
         DLOG(INFO) << "active input: " << active_input << "[0, " << len << ")";
         UserDictEntryIterator uter;
         string resume_key;
-        string key = active_input.substr(0, len);
+        string key(active_input.substr(0, len));
         encoder_->LookupPhrases(&uter, key, false, 0, &resume_key);
         if (filter_by_charset) {
           uter.AddFilter(CharsetFilter::FilterDictEntry);
@@ -636,7 +645,7 @@ an<Translation> TableTranslator::MakeSentence(const string& input,
     }
     if (dict_ && dict_->loaded()) {
       vector<Prism::Match> matches;
-      dict_->prism()->CommonPrefixSearch(input.substr(start_pos), &matches);
+      dict_->prism()->CommonPrefixSearch(active_input, &matches);
       if (matches.empty())
         continue;
       for (const auto& m : boost::adaptors::reverse(matches)) {
