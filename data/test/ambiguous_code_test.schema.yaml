@@ -1,0 +1,11 @@
+# Rime schema settings
+# encoding: utf-8
+# Only speller/algebra matters here: it is what makes one Prism key stand for
+# several original codes when the dictionary is compiled.
+schema:
+  schema_id: ambiguous_code_test
+  version: "1"
+speller:
+  algebra:
+    - xform/(.*);.*/$1/
+    - xform/(.*)\d/$1/
