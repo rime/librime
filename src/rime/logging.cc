@@ -711,8 +711,10 @@ void LogMessageToSink(LogSeverity severity,
     if (severity == LogSeverity::Fatal) {
       try {
         sink->Flush();
+      } catch (const std::exception& ex) {
+        std::fprintf(stderr, "Rime: failed to flush logs: %s\n", ex.what());
       } catch (...) {
-        // Nothing useful to do while terminating.
+        std::fprintf(stderr, "Rime: failed to flush logs.\n");
       }
     }
   } else {
