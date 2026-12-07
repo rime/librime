@@ -105,21 +105,14 @@ bool FillVocabularyEntries(
   // memory while the vocabulary grows.
   while (!collector.entries.empty()) {
     auto& entry = collector.entries.front();
-    // The syllable map supports heterogeneous lookup, so the code can be
-    // tokenized in place instead of going through a RawCode.
+    // Views are enough here: the syllable map accepts heterogeneous keys.
     Code code;
-    std::string_view code_str(entry.code);
-    size_t pos = code_str.find_first_not_of(' ');
-    while (pos != std::string_view::npos) {
-      size_t end = code_str.find(' ', pos);
-      if (end == std::string_view::npos)
-        end = code_str.size();
+    std::string_view syllable;
+    for (SyllableIterator it(entry.code); it.Next(&syllable);) {
       SyllableId syllable_id = 0;
-      if (!GetSyllableId(syllable_to_id, code_str.substr(pos, end - pos),
-                         &syllable_id))
+      if (!GetSyllableId(syllable_to_id, syllable, &syllable_id))
         return false;
       code.push_back(syllable_id);
-      pos = code_str.find_first_not_of(' ', end);
     }
     auto* entries = vocabulary->LocateEntries(code);
     if (entries) {

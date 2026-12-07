@@ -108,7 +108,8 @@ class Vocabulary : public map<int, VocabularyPage> {
 };
 
 // word -> { code, ... }
-using ReverseLookupTable = hash_map<string, set<string>>;
+using ReverseLookupTable =
+    hash_map<string, set<string>, StringHash, std::equal_to<>>;
 
 }  // namespace rime
 

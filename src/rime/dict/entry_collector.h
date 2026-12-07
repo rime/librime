@@ -41,10 +41,10 @@ struct WordEntries {
   vector<pair<string, double>> alternative_encodings;
 };
 
-template <class K, class V>
-using WordHashMap = boost::unordered_flat_map<K, V>;
-
-using WordMap = WordHashMap<string, WordEntries>;
+// Word lookups pass string_view keys from the encoder, so the map accepts
+// heterogeneous keys.
+using WordMap =
+    boost::unordered_flat_map<string, WordEntries, StringHash, std::equal_to<>>;
 // [ (word, weight), ... ]
 using EncodeQueue = std::queue<pair<string, string>>;
 
@@ -88,10 +88,10 @@ class EntryCollector : public PhraseCollector {
   // export contents of table and prism to text files
   void Dump(const path& file_path) const;
 
-  void CreateEntry(const string& word,
-                   const string& code_str,
-                   const string& weight_str) override;
-  bool TranslateWord(const string& word, vector<string>* code) override;
+  void CreateEntry(std::string_view word,
+                   std::string_view code_str,
+                   std::string_view weight_str) override;
+  bool TranslateWord(std::string_view word, vector<string>* code) override;
 
  protected:
   void LoadPresetVocabulary(DictSettings* settings);

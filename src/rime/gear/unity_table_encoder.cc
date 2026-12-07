@@ -42,26 +42,28 @@ bool UnityTableEncoder::Load(const Ticket& ticket) {
   return LoadSettings(settings.get());
 }
 
-void UnityTableEncoder::CreateEntry(const string& word,
-                                    const string& code_str,
-                                    const string& weight_str) {
+void UnityTableEncoder::CreateEntry(std::string_view word,
+                                    std::string_view code_str,
+                                    std::string_view weight_str) {
   if (!user_dict_)
     return;
   DictEntry entry;
-  entry.text = word;
-  entry.custom_code = code_str + ' ';
+  entry.text.assign(word);
+  entry.custom_code.assign(code_str);
+  entry.custom_code.push_back(' ');
   int commits = (weight_str == "0") ? 0 : 1;
   user_dict_->UpdateEntry(entry, commits, kEncodedPrefix);
 }
 
-bool UnityTableEncoder::TranslateWord(const string& word,
+bool UnityTableEncoder::TranslateWord(std::string_view word,
                                       vector<string>* code) {
   if (!rev_dict_) {
     return false;
   }
   string str_list;
-  if (rev_dict_->LookupStems(word, &str_list) ||
-      rev_dict_->ReverseLookup(word, &str_list)) {
+  const string text(word);
+  if (rev_dict_->LookupStems(text, &str_list) ||
+      rev_dict_->ReverseLookup(text, &str_list)) {
     boost::split(*code, str_list, boost::is_any_of(" "));
     return !code->empty();
   }
