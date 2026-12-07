@@ -16,9 +16,11 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <deque>
+#include <boost/container_hash/hash.hpp>
 #include <boost/signals2/connection.hpp>
 #include <boost/signals2/signal.hpp>
 #include <boost/unordered_map.hpp>
@@ -48,10 +50,22 @@ using std::set;
 using std::string;
 using std::vector;
 
-template <class Key, class T>
-using hash_map = boost::unordered_map<Key, T>;
+template <class Key,
+          class T,
+          class H = boost::hash<Key>,
+          class P = std::equal_to<Key>>
+using hash_map = boost::unordered_map<Key, T, H, P>;
 template <class T>
 using hash_set = boost::unordered_set<T>;
+
+// A hash for string-keyed containers that also accepts string_view. Pair it
+// with std::equal_to<> to look a string up without building a temporary.
+struct StringHash {
+  using is_transparent = void;
+  size_t operator()(std::string_view key) const noexcept {
+    return boost::hash_range(key.begin(), key.end());
+  }
+};
 
 template <class T>
 using the = std::unique_ptr<T>;

@@ -5,6 +5,9 @@
 // 2012-07-21 GONG Chen <chen.sst@gmail.com>
 //
 #include <gtest/gtest.h>
+#include <map>
+#include <string_view>
+#include <tuple>
 #include <rime/common.h>
 #include <rime/config.h>
 #include <rime/algo/encoder.h>
@@ -153,3 +156,76 @@ TEST(RimeEncoderTest, CalculateCodeIndex) {
   EXPECT_EQ(3, encoder.CalculateCodeIndex(code, 2, 0));
   EXPECT_EQ(4, encoder.CalculateCodeIndex(code, 3, 0));
 }
+
+// ScriptEncoder is internal to the library, so these tests only build when it
+// is linked statically. Match the other tests that exercise private APIs.
+#if !defined(_WIN32) || !defined(RIME_IMPORTS)
+
+namespace {
+
+// Records encoded entries and serves a fixed word -> codes table.
+class RecordingCollector : public rime::PhraseCollector {
+ public:
+  void CreateEntry(std::string_view phrase,
+                   std::string_view code_str,
+                   std::string_view value) override {
+    entries.emplace_back(std::string(phrase), std::string(code_str),
+                         std::string(value));
+  }
+
+  bool TranslateWord(std::string_view word,
+                     rime::vector<rime::string>* code) override {
+    auto it = codes.find(word);
+    if (it == codes.end())
+      return false;
+    *code = it->second;
+    return true;
+  }
+
+  std::map<rime::string, rime::vector<rime::string>, std::less<>> codes;
+  // (phrase, code, value) in the order they are created.
+  std::vector<std::tuple<rime::string, rime::string, rime::string>> entries;
+};
+
+}  // namespace
+
+TEST(RimeEncoderTest, ScriptEncoderJoinsSyllablesAndTriesLongestFirst) {
+  RecordingCollector collector;
+  collector.codes["a"] = {"a", "A"};
+  collector.codes["b"] = {"b"};
+  collector.codes["c"] = {"c"};
+  collector.codes["ab"] = {"ab"};
+  collector.codes["bc"] = {"bc"};
+  rime::ScriptEncoder encoder(&collector);
+
+  // Every full segmentation is emitted: the longest match first at each
+  // position, the first translation first, and syllables joined with spaces.
+  const std::vector<std::tuple<rime::string, rime::string, rime::string>>
+      expected = {
+          {"abc", "ab c", "1"}, {"abc", "a bc", "1"},  {"abc", "a b c", "1"},
+          {"abc", "A bc", "1"}, {"abc", "A b c", "1"},
+  };
+  ASSERT_TRUE(encoder.EncodePhrase("abc", "1"));
+  EXPECT_EQ(expected, collector.entries);
+
+  // A second phrase reuses the encoder's scratch buffers without leaking state.
+  collector.entries.clear();
+  ASSERT_TRUE(encoder.EncodePhrase("abc", "1"));
+  EXPECT_EQ(expected, collector.entries);
+}
+
+TEST(RimeEncoderTest, ScriptEncoderFailsWithoutFullSegmentation) {
+  RecordingCollector collector;
+  collector.codes["a"] = {"a"};
+  collector.codes["b"] = {"b"};
+  rime::ScriptEncoder encoder(&collector);
+
+  EXPECT_FALSE(encoder.EncodePhrase("ac", "1"));
+  EXPECT_TRUE(collector.entries.empty());
+
+  ASSERT_TRUE(encoder.EncodePhrase("ab", "1"));
+  ASSERT_EQ(1, collector.entries.size());
+  EXPECT_EQ(std::make_tuple("ab", "a b", "1"), collector.entries[0]);
+}
+
+#endif  // !defined(_WIN32) || !defined(RIME_IMPORTS)

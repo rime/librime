@@ -23,10 +23,10 @@ class UnityTableEncoder : public TableEncoder, public PhraseCollector {
 
   bool Load(const Ticket& ticket);
 
-  void CreateEntry(const string& word,
-                   const string& code_str,
-                   const string& weight_str) override;
-  bool TranslateWord(const string& word, vector<string>* code) override;
+  void CreateEntry(std::string_view word,
+                   std::string_view code_str,
+                   std::string_view weight_str) override;
+  bool TranslateWord(std::string_view word, vector<string>* code) override;
 
   size_t LookupPhrases(UserDictEntryIterator* result,
                        const string& input,

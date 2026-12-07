@@ -220,17 +220,15 @@ void EntryCollector::Finish() {
   LOG(INFO) << "Pass 3: total " << num_entries << " entries collected.";
 }
 
-void EntryCollector::CreateEntry(const string& word,
-                                 const string& code_str,
-                                 const string& weight_str) {
+void EntryCollector::CreateEntry(std::string_view word,
+                                 std::string_view code_str,
+                                 std::string_view weight_str) {
   CreateEntryImpl(word, code_str, weight_str);
 }
 
 void EntryCollector::CreateEntryImpl(std::string_view word,
                                      std::string_view code_str,
                                      std::string_view weight_str) {
-  RawCode raw_code;
-  raw_code.FromStringView(code_str);
   RawDictEntry e;
   e.text.assign(word);
   e.code.assign(code_str);
@@ -262,10 +260,16 @@ void EntryCollector::CreateEntryImpl(std::string_view word,
     }
   }
   // learn new syllables, or check if syllables are in the fixed syllabary.
-  for (const string& s : raw_code) {
-    if (syllabary.find(s) == syllabary.end()) {
+  size_t num_syllables = 0;
+  std::string_view s;
+  string syllable;
+  for (SyllableIterator it(code_str); it.Next(&s);) {
+    ++num_syllables;
+    // Reuse one buffer so the short syllables stay in its SSO storage.
+    syllable.assign(s);
+    if (syllabary.find(syllable) == syllabary.end()) {
       if (build_syllabary) {
-        syllabary.insert(s);
+        syllabary.insert(syllable);
       } else {
         LOG(ERROR) << "dropping entry '" << e.text
                    << "' with invalid syllable: " << s;
@@ -275,7 +279,7 @@ void EntryCollector::CreateEntryImpl(std::string_view word,
   }
   // Keep an already-built word map up to date; entries added while encoding
   // preset phrases must remain visible to subsequent TranslateWord() calls.
-  if (words_built_ && raw_code.size() == 1 &&
+  if (words_built_ && num_syllables == 1 &&
       !AddWordEncoding(&words[e.text], e.code, e.weight)) {
     LOG(WARNING) << "duplicate word definition '" << e.text << "': [" << e.code
                  << "].";
@@ -363,7 +367,8 @@ void EntryCollector::BuildWords() {
   }
 }
 
-bool EntryCollector::TranslateWord(const string& word, vector<string>* result) {
+bool EntryCollector::TranslateWord(std::string_view word,
+                                   vector<string>* result) {
   const auto& s = stems.find(word);
   if (s != stems.end()) {
     for (const string& stem : s->second) {

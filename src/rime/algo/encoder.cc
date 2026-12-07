@@ -26,31 +26,22 @@ void RawCode::FromString(const string& code_str) {
 
 void RawCode::FromStringView(std::string_view code_str) {
   clear();
-  size_t start = code_str.find_first_not_of(' ');
-  while (start != std::string_view::npos) {
-    size_t end = code_str.find(' ', start);
-    if (end == std::string_view::npos) {
-      emplace_back(code_str.substr(start));
-      break;
-    }
-    emplace_back(code_str.substr(start, end - start));
-    start = code_str.find_first_not_of(' ', end);
+  std::string_view syllable;
+  for (SyllableIterator it(code_str); it.Next(&syllable);) {
+    emplace_back(syllable);
   }
 }
 
 bool GetSingleSyllable(std::string_view code, std::string_view* syllable) {
-  size_t start = code.find_first_not_of(' ');
-  if (start == std::string_view::npos)
+  SyllableIterator it(code);
+  std::string_view first;
+  if (!it.Next(&first))
     return false;
-  size_t end = code.find(' ', start);
-  if (end != std::string_view::npos &&
-      code.find_first_not_of(' ', end) != std::string_view::npos)
+  std::string_view next;
+  if (it.Next(&next))
     return false;
-  if (syllable) {
-    *syllable = code.substr(start, end == std::string_view::npos
-                                       ? std::string_view::npos
-                                       : end - start);
-  }
+  if (syllable)
+    *syllable = first;
   return true;
 }
 
@@ -271,29 +262,31 @@ bool TableEncoder::EncodePhrase(const string& phrase, const string& value) {
   if (static_cast<int>(phrase_length) > max_phrase_length_)
     return false;
 
-  RawCode code;
+  code_.clear();
   int limit = kEncoderDfsLimit;
-  return DfsEncode(phrase, value, 0, &code, &limit);
+  if (translations_.size() <= phrase.size())
+    translations_.resize(phrase.size() + 1);
+  return DfsEncode(phrase, value, 0, 0, &limit);
 }
 
 bool TableEncoder::DfsEncode(const string& phrase,
                              const string& value,
                              size_t start_pos,
-                             RawCode* code,
+                             int depth,
                              int* limit) {
   if (start_pos == phrase.length()) {
     if (limit) {
       --*limit;
     }
     string encoded;
-    if (Encode(*code, &encoded)) {
+    if (Encode(code_, &encoded)) {
       DLOG(INFO) << "encode '" << phrase << "': "
-                 << "[" << code->ToString() << "] -> [" << encoded << "]";
+                 << "[" << code_.ToString() << "] -> [" << encoded << "]";
       collector_->CreateEntry(phrase, encoded, value);
       return true;
     } else {
       DLOG(WARNING) << "failed to encode '" << phrase << "': "
-                    << "[" << code->ToString() << "]";
+                    << "[" << code_.ToString() << "]";
       return false;
     }
   }
@@ -301,18 +294,20 @@ bool TableEncoder::DfsEncode(const string& phrase,
   const char* word_end = word_start;
   utf8::unchecked::next(word_end);
   size_t word_len = word_end - word_start;
-  string word(word_start, word_len);
+  std::string_view word(word_start, word_len);
   bool ret = false;
-  vector<string> translations;
+  vector<string>& translations = translations_[depth];
+  translations.clear();
   if (collector_->TranslateWord(word, &translations)) {
     for (const string& x : translations) {
       if (IsCodeExcluded(x)) {
         continue;
       }
-      code->push_back(x);
-      bool ok = DfsEncode(phrase, value, start_pos + word_len, code, limit);
+      code_.push_back(x);
+      bool ok =
+          DfsEncode(phrase, value, start_pos + word_len, depth + 1, limit);
       ret = ret || ok;
-      code->pop_back();
+      code_.pop_back();
       if (limit && *limit <= 0) {
         return ret;
       }
@@ -329,36 +324,47 @@ bool ScriptEncoder::EncodePhrase(const string& phrase, const string& value) {
   if (static_cast<int>(phrase_length) > kMaxPhraseLength)
     return false;
 
-  RawCode code;
+  // Depth is bounded by the number of bytes consumed, which is at most the
+  // byte length of the phrase.
+  if (translations_.size() <= phrase.size())
+    translations_.resize(phrase.size() + 1);
+  code_.clear();
   int limit = kEncoderDfsLimit;
-  return DfsEncode(phrase, value, 0, &code, &limit);
+  return DfsEncode(phrase, value, 0, 0, &limit);
 }
 
-bool ScriptEncoder::DfsEncode(const string& phrase,
-                              const string& value,
+bool ScriptEncoder::DfsEncode(std::string_view phrase,
+                              std::string_view value,
                               size_t start_pos,
-                              RawCode* code,
+                              int depth,
                               int* limit) {
-  if (start_pos == phrase.length()) {
+  if (start_pos == phrase.size()) {
     if (limit) {
       --*limit;
     }
-    collector_->CreateEntry(phrase, code->ToString(), value);
+    collector_->CreateEntry(phrase, code_, value);
     return true;
   }
   bool ret = false;
-  for (size_t k = phrase.length() - start_pos; k > 0; --k) {
-    string word(phrase.substr(start_pos, k));
-    vector<string> translations;
-    if (collector_->TranslateWord(word, &translations)) {
-      for (const string& x : translations) {
-        code->push_back(x);
-        bool ok = DfsEncode(phrase, value, start_pos + k, code, limit);
-        ret = ret || ok;
-        code->pop_back();
-        if (limit && *limit <= 0) {
-          return ret;
-        }
+  // Each level owns a buffer so that the parent can keep iterating over its
+  // candidates while the child recurses.
+  vector<string>& translations = translations_[depth];
+  for (size_t k = phrase.size() - start_pos; k > 0; --k) {
+    translations.clear();
+    if (!collector_->TranslateWord(phrase.substr(start_pos, k), &translations))
+      continue;
+    for (const string& x : translations) {
+      const size_t saved_size = code_.size();
+      // Mirror RawCode::ToString(): a separator precedes every element but the
+      // first, even when an element is empty.
+      if (depth > 0)
+        code_.push_back(' ');
+      code_.append(x);
+      bool ok = DfsEncode(phrase, value, start_pos + k, depth + 1, limit);
+      code_.resize(saved_size);
+      ret = ret || ok;
+      if (limit && *limit <= 0) {
+        return ret;
       }
     }
   }
