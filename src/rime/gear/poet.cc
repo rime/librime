@@ -8,6 +8,7 @@
 //
 #include <algorithm>
 #include <functional>
+#include <utf8.h>
 #include <rime/candidate.h>
 #include <rime/config.h>
 #include <rime/dict/vocabulary.h>
@@ -50,6 +51,13 @@ struct Line {
 
   Components components() const { return Components(this); }
 
+  string text() const {
+    string result;
+    for (const auto* c : components())
+      result += c->entry->text;
+    return result;
+  }
+
   string context() const {
     // look back 2 words
     return empty() ? string()
@@ -79,9 +87,10 @@ inline static Grammar* create_grammar(Config* config) {
 }
 
 Poet::Poet(const Language* language, Config* config, Compare compare)
-    : language_(language),
-      grammar_(create_grammar(config)),
-      compare_(compare) {}
+    : language_(language), grammar_(create_grammar(config)), compare_(compare) {
+  if (config)
+    config->GetInt("grammar/collocation_max_length", &collocation_span_);
+}
 
 Poet::~Poet() = default;
 
@@ -251,6 +260,65 @@ an<Sentence> Poet::MakeSentence(const WordGraph& graph,
                         graph, total_length, preceding_text);
 }
 
+namespace {
+
+// A long sentence need not exist verbatim in the model. A complete model
+// window must cover the entire changed span and its neighboring context.
+// Short sentences are handled exclusively by the full-key matches.
+bool HasChangedWindow(const string& primary,
+                      const string& text,
+                      GrammarWithMatch& model,
+                      size_t span) {
+  vector<size_t> offsets{0};
+  for (auto it = text.begin(); it != text.end();) {
+    utf8::next(it, text.end());
+    offsets.push_back(it - text.begin());
+  }
+  const size_t length = offsets.size() - 1;
+  if (span < 2 || length <= span)
+    return false;
+
+  size_t begin = 0;
+  while (begin < length &&
+         primary.compare(offsets[begin], offsets[begin + 1] - offsets[begin],
+                         text, offsets[begin],
+                         offsets[begin + 1] - offsets[begin]) == 0)
+    ++begin;
+  size_t end = length;
+  size_t primary_end = primary.size();
+  while (end > begin) {
+    const size_t bytes = offsets[end] - offsets[end - 1];
+    if (primary_end < offsets[begin] + bytes ||
+        primary.compare(primary_end - bytes, bytes, text, offsets[end - 1],
+                        bytes) != 0)
+      break;
+    --end;
+    primary_end -= bytes;
+  }
+  if (begin == end || end - begin >= span)
+    return false;
+
+  // Include unchanged context on both sides whenever present, rather than
+  // accepting a model key for just the substituted word.
+  const size_t required_end = end + (end < length ? 1 : 0);
+  const size_t first = required_end > span ? required_end - span : 0;
+  const size_t last = std::min(length - span, begin ? begin - 1 : 0);
+  for (size_t start = first; start <= last; ++start) {
+    const size_t left = offsets[start];
+    const size_t middle = offsets[start + span / 2];
+    const size_t right = offsets[start + span];
+    const string prefix = text.substr(left, middle - left);
+    bool matched = false;
+    model.QueryWithMatch(prefix, text.substr(middle, right - middle), false,
+                         prefix, matched);
+    if (matched)
+      return true;
+  }
+  return false;
+}
+
+}  // namespace
+
 // Make `max_sentences` sentences using beam search and dp on word graph.
 //
 // There is no strategy because it unconditionally use grammar.
@@ -259,11 +327,61 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
                                         const string& preceding_text,
                                         size_t max_sentences,
                                         double cutoff_threshold) {
+  return MakeSentences(graph, total_length, preceding_text, max_sentences,
+                       cutoff_threshold, false);
+}
+
+bool Poet::HasExactModel() const {
+  const auto* model = dynamic_cast<const GrammarWithMatch*>(grammar_.get());
+  return model && model->HasModel();
+}
+
+deque<an<Sentence>> Poet::MakeSentences(
+    const WordGraph& graph,
+    size_t total_length,
+    const string& preceding_text,
+    size_t max_sentences,
+    double cutoff_threshold,
+    bool exact_match,
+    bool keep_first,
+    const hash_set<string>& excluded,
+    const function<bool(const Sentence&)>& accept) {
+  if (!max_sentences)
+    return {};
+  auto* model =
+      exact_match ? dynamic_cast<GrammarWithMatch*>(grammar_.get()) : nullptr;
+  if (model && !model->HasModel())
+    model = nullptr;
+  if (exact_match && !model && !keep_first)
+    return {};
   size_t beam_width =
       max_sentences * 3;  // allow more possibilities during search
   using State = std::list<Line>;
   map<int, State> states;
   states[0].push_back(Line::kEmpty);
+  State supported;
+  auto can_retain = [beam_width](const State& state, double weight) {
+    return state.size() < beam_width || weight > state.back().weight;
+  };
+  auto retain = [&](State& state, const Line& line) {
+    if (!can_retain(state, line.weight))
+      return;
+    auto dup = std::find_if(state.begin(), state.end(), [&](const Line& other) {
+      return other.text_hash == line.text_hash &&
+             (!model || other.text() == line.text());
+    });
+    if (dup != state.end()) {
+      if (line.weight <= dup->weight)
+        return;
+      state.erase(dup);
+    }
+    auto it = std::find_if(state.begin(), state.end(), [&](const Line& other) {
+      return other.weight < line.weight;
+    });
+    state.insert(it, line);
+    if (state.size() > beam_width)
+      state.pop_back();
+  };
   for (const auto& sv : graph) {
     size_t start_pos = sv.first;
     if (states.find(start_pos) == states.end())
@@ -281,51 +399,79 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
       for (const auto& source_line : source_state) {
         const string& context =
             source_line.empty() ? preceding_text : source_line.context();
+        const bool check_match = model && is_rear;
+        const string prefix = check_match ? source_line.text() : string();
         for (const auto& entry : entries) {
-          double weight = source_line.weight +
-                          Grammar::Evaluate(context, entry->text, entry->weight,
-                                            is_rear, grammar_.get());
-          // A full beam keeps earlier ties. A line below this cutoff also
-          // cannot improve any duplicate already in the beam.
-          if (!target_state.empty() && target_state.size() == beam_width &&
-              weight <= target_state.back().weight) {
+          bool matched = false;
+          const double step =
+              check_match
+                  ? entry->weight + model->QueryWithMatch(context, entry->text,
+                                                          is_rear, prefix,
+                                                          matched)
+                  : Grammar::Evaluate(context, entry->text, entry->weight,
+                                      is_rear, grammar_.get());
+          const double weight = source_line.weight + step;
+          // Keep the ordinary and model-supported final beams independent.
+          const bool ordinary =
+              (!check_match || keep_first) && can_retain(target_state, weight);
+          const bool exact = check_match && matched &&
+                             !excluded.contains(prefix + entry->text) &&
+                             can_retain(supported, weight);
+          if (!ordinary && !exact)
             continue;
-          }
           size_t new_hash = source_line.text_hash;
-          for (char c : entry->text) {
-            new_hash = new_hash * 31 + c;
-          }
+          for (char ch : entry->text)
+            new_hash = new_hash * 31 + ch;
           Line new_line{&source_line, entry.get(), end_pos, weight, new_hash};
-
-          // dedup by text hash
-          auto dup = std::find_if(
-              target_state.begin(), target_state.end(),
-              [&](const Line& l) { return l.text_hash == new_line.text_hash; });
-          if (dup != target_state.end()) {
-            if (new_line.weight > dup->weight) {
-              target_state.erase(dup);
-            } else {
-              continue;
-            }
-          }
-
-          // insert in descending order of weight
-          auto it = std::find_if(
-              target_state.begin(), target_state.end(),
-              [&](const Line& l) { return l.weight < new_line.weight; });
-          target_state.insert(it, new_line);
-          if (target_state.size() > beam_width)
-            target_state.pop_back();
+          if (ordinary)
+            retain(target_state, new_line);
+          if (exact)
+            retain(supported, new_line);
         }
       }
     }
   }
 
   auto found = states.find(total_length);
+  deque<an<Sentence>> results;
+  auto make_sentence = [this](const Line& line) {
+    auto sentence = New<Sentence>(language_);
+    for (const auto* c : line.components()) {
+      if (c->entry)
+        sentence->Extend(*c->entry, c->end_pos, c->weight);
+    }
+    return sentence;
+  };
+  if (model) {
+    const size_t limit = keep_first ? max_sentences : max_sentences - 1;
+    if (keep_first && found != states.end() && !found->second.empty()) {
+      const auto& first = found->second.front();
+      results.push_back(make_sentence(first));
+      const string primary = first.text();
+      const size_t span = std::max(2, collocation_span_);
+      for (const auto& line : found->second) {
+        if (!can_retain(supported, line.weight))
+          break;
+        const string text = line.text();
+        if (text != primary && !excluded.contains(text) &&
+            HasChangedWindow(primary, text, *model, span))
+          retain(supported, line);
+      }
+    }
+    for (const auto& line : supported) {
+      if (results.size() >= limit)
+        break;
+      auto sentence = make_sentence(line);
+      if (keep_first && !results.empty() &&
+          results.front()->text() == sentence->text())
+        continue;
+      if (!accept || accept(*sentence))
+        results.push_back(std::move(sentence));
+    }
+    return results;
+  }
   if (found == states.end() || found->second.empty())
     return {};
-
-  deque<an<Sentence>> results;
   double last_weight;
   double acceleration = 1.0 - 1.0 / (double)max_sentences;
   auto iter = found->second.begin();
@@ -346,13 +492,7 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
       cutoff_threshold *= acceleration;
     }
     last_weight = cur_weight;
-    auto sentence = New<Sentence>(language_);
-    for (const auto* c : candidate.components()) {
-      if (!c->entry)
-        continue;
-      sentence->Extend(*c->entry, c->end_pos, c->weight);
-    }
-    results.emplace_back(sentence);
+    results.push_back(make_sentence(candidate));
   }
   return results;
 }
