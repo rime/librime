@@ -15,6 +15,7 @@
 #include <rime/dict/user_db.h>
 
 #include <memory>
+#include <optional>
 
 namespace rime {
 
@@ -64,6 +65,9 @@ struct LevelDbCursor {
 struct LevelDbWrapper {
   leveldb::DB* ptr = nullptr;
   leveldb::WriteBatch batch;
+  // The batch's latest write of each key, for point reads to see; none:
+  // erased. A WriteBatch can't be looked up.
+  hash_map<string, std::optional<string>> pending;
 
   leveldb::Status Open(const path& file_path, bool readonly) {
     leveldb::Options options;
@@ -83,6 +87,12 @@ struct LevelDbWrapper {
   LevelDbCursor* CreateCursor() const { return new LevelDbCursor(ptr); }
 
   bool Fetch(const string& key, string* value) const {
+    auto it = pending.find(key);
+    if (it != pending.end()) {
+      if (it->second)
+        *value = *it->second;
+      return it->second.has_value();
+    }
     auto status = ptr->Get(leveldb::ReadOptions(), key, value);
     return status.ok();
   }
@@ -90,6 +100,7 @@ struct LevelDbWrapper {
   bool Update(const string& key, const string& value, bool write_batch) {
     if (write_batch) {
       batch.Put(key, value);
+      pending[key] = value;
       return true;
     }
     auto status = ptr->Put(leveldb::WriteOptions(), key, value);
@@ -99,13 +110,17 @@ struct LevelDbWrapper {
   bool Erase(const string& key, bool write_batch) {
     if (write_batch) {
       batch.Delete(key);
+      pending[key] = std::nullopt;
       return true;
     }
     auto status = ptr->Delete(leveldb::WriteOptions(), key);
     return status.ok();
   }
 
-  void ClearBatch() { batch.Clear(); }
+  void ClearBatch() {
+    batch.Clear();
+    pending.clear();
+  }
 
   bool CommitBatch() {
     auto status = ptr->Write(leveldb::WriteOptions(), &batch);
@@ -353,6 +368,7 @@ bool LevelDb::BeginTransaction() {
     return false;
   db_->ClearBatch();
   in_transaction_ = true;
+  ++transaction_id_;
   return true;
 }
 

@@ -95,6 +95,10 @@ class RIME_DLL UserDictionary : public Class<UserDictionary, const Ticket&> {
  protected:
   bool Initialize();
   bool FetchTickCount();
+  // Writes an entry and the tick count it was stamped with, together.
+  bool WriteEntry(const string& key,
+                  const UserDbValue& value,
+                  const string* old_value);
   bool TranslateCodeToString(const Code& code, string* result);
   void DfsLookup(const SyllableGraph& syll_graph,
                  size_t current_pos,
@@ -109,6 +113,8 @@ class RIME_DLL UserDictionary : public Class<UserDictionary, const Ticket&> {
   hash_map<string, SyllableId> syllabary_;
   hash_map<SyllableId, string> rev_syllabary_;
   TickCount tick_ = 0;
+  // the transaction this dictionary opened last, and when
+  size_t transaction_id_ = 0;
   time_t transaction_time_ = 0;
 };
 

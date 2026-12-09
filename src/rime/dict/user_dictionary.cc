@@ -361,7 +361,6 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
                                    bool predictive,
                                    size_t limit,
                                    string* resume_key) {
-  TickCount present_tick = tick_ + 1;
   size_t len = input.length();
   size_t start = result->cache_size();
   size_t count = 0;
@@ -375,6 +374,8 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
       *resume_key = kEnd;
     return 0;
   }
+  FetchTickCount();
+  TickCount present_tick = tick_ + 1;
   auto accessor = db_->Query(input);
   if (!accessor || accessor->exhausted()) {
     if (resume_key)
@@ -441,40 +442,75 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
     code_str += ' ';  // user db codes end with a space
   }
   string key(code_str + '\t' + entry.text);
-  string value;
+  FetchTickCount();
+  string old_value;
   UserDbValue v;
-  if (db_->Fetch(key, &value)) {
-    v.Unpack(value);
+  bool existed = db_->Fetch(key, &old_value);
+  if (existed) {
+    v.Unpack(old_value);
     v.tick = std::min(v.tick, tick_);  // fix abnormal timestamp
   } else if (!new_entry_prefix.empty()) {
     key.insert(0, new_entry_prefix);
+    existed = db_->Fetch(key, &old_value);
   }
+  // every update advances the tick, as the stored value changes
+  TickCount tick = tick_ + 1;
   if (commits > 0) {
     if (v.commits < 0)
       v.commits = -v.commits;  // revive a deleted item
     v.commits += commits;
-    UpdateTickCount(1);
-    v.dee = algo::formula_d(commits, (double)tick_, v.dee, (double)v.tick);
+    v.dee = algo::formula_d(commits, (double)tick, v.dee, (double)v.tick);
   } else if (commits == 0) {
     const double k = 0.1;
-    v.dee = algo::formula_d(k, (double)tick_, v.dee, (double)v.tick);
+    v.dee = algo::formula_d(k, (double)tick, v.dee, (double)v.tick);
   } else if (commits < 0) {  // mark as deleted
     v.commits = (std::min)(-1, -v.commits);
-    v.dee = algo::formula_d(0.0, (double)tick_, v.dee, (double)v.tick);
+    v.dee = algo::formula_d(0.0, (double)tick, v.dee, (double)v.tick);
   }
-  v.tick = tick_;
-  return db_->Update(key, v.Pack());
+  v.tick = tick;
+  return WriteEntry(key, v, existed ? &old_value : nullptr);
+}
+
+bool UserDictionary::WriteEntry(const string& key,
+                                const UserDbValue& value,
+                                const string* old_value) {
+  // outside a transaction, open one, so that both writes or none persist
+  auto transactional = As<Transactional>(db_);
+  bool own_transaction = transactional && !transactional->in_transaction() &&
+                         transactional->BeginTransaction();
+  bool entry_written = db_->Update(key, value.Pack());
+  bool ok =
+      entry_written && db_->MetaUpdate("/tick", std::to_string(value.tick));
+  if (own_transaction) {
+    if (ok)
+      ok = transactional->CommitTransaction();
+    else
+      transactional->AbortTransaction();
+  } else if (entry_written && !ok) {
+    // in the caller's transaction, take the entry write back
+    if (old_value)
+      db_->Update(key, *old_value);
+    else
+      db_->Erase(key);
+  }
+  if (ok)
+    tick_ = value.tick;
+  return ok;
 }
 
 bool UserDictionary::UpdateTickCount(TickCount increment) {
   if (!loaded())
     return false;
-  tick_ += increment;
+  FetchTickCount();
+  TickCount tick = tick_ + increment;
   try {
-    return db_->MetaUpdate("/tick", std::to_string(tick_));
+    if (!db_->MetaUpdate("/tick", std::to_string(tick)))
+      return false;
   } catch (...) {
     return false;
   }
+  tick_ = tick;
+  return true;
 }
 
 bool UserDictionary::Initialize() {
@@ -485,6 +521,8 @@ bool UserDictionary::Reload() {
   return loaded() && FetchTickCount();
 }
 
+// Reads the latest tick, including the open transaction's, as written by any
+// dictionary sharing the db.
 bool UserDictionary::FetchTickCount() {
   string value;
   try {
@@ -503,25 +541,46 @@ bool UserDictionary::NewTransaction() {
   auto db = As<Transactional>(db_);
   if (!db || !loaded())
     return false;
-  CommitPendingTransaction();
+  // commit the open transaction, whichever dictionary opened it, as a new one
+  // would drop it; if the commit fails, it is lost along with its tick
+  if (db->in_transaction() && !db->CommitTransaction())
+    FetchTickCount();
+  if (!db->BeginTransaction())
+    return false;
+  transaction_id_ = db->transaction_id();
   transaction_time_ = time(nullptr);
-  return db->BeginTransaction();
+  return true;
 }
 
 bool UserDictionary::RevertRecentTransaction() {
   auto db = As<Transactional>(db_);
   if (!db || !loaded() || !db->in_transaction())
     return false;
+  // only the transaction this dictionary opened, if it is still open: another
+  // session may have committed it and opened its own since
+  if (db->transaction_id() != transaction_id_)
+    return false;
   if (time(nullptr) - transaction_time_ > 3 /*seconds*/)
     return false;
-  return db->AbortTransaction();
+  if (!db->AbortTransaction())
+    return false;
+  // the tick count was rolled back with the transaction
+  FetchTickCount();
+  return true;
 }
 
 bool UserDictionary::CommitPendingTransaction() {
   auto db = As<Transactional>(db_);
-  if (db && loaded() && db->in_transaction()) {
-    return db->CommitTransaction();
-  }
+  if (!db || !loaded() || !db->in_transaction())
+    return false;
+  // only the transaction this dictionary opened: committing another
+  // session's would take away its undo
+  if (db->transaction_id() != transaction_id_)
+    return false;
+  if (db->CommitTransaction())
+    return true;
+  // the transaction is lost, the tick count with it
+  FetchTickCount();
   return false;
 }
 
