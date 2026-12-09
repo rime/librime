@@ -19,6 +19,11 @@
 #include <rime/dict/user_dictionary.h>
 #include <rime/dict/user_db_recovery_task.h>
 
+// Build with -DRIME_USER_DICT_CACHE_ENABLED=0 to keep user dbs uncached.
+#ifndef RIME_USER_DICT_CACHE_ENABLED
+#define RIME_USER_DICT_CACHE_ENABLED 1
+#endif  // RIME_USER_DICT_CACHE_ENABLED
+
 static void rime_dict_initialize() {
   using namespace rime;
 
@@ -28,7 +33,12 @@ static void rime_dict_initialize() {
   r.Register("tabledb", new DbComponent<TableDb>);
   r.Register("stabledb", new DbComponent<StableDb>);
   r.Register("plain_userdb", new UserDbComponent<TextDb>);
+  r.Register("leveldb", new UserDbComponent<LevelDb>);
+#if RIME_USER_DICT_CACHE_ENABLED
+  r.Register("userdb", new UserDbComponent<CachedLevelDb>);
+#else
   r.Register("userdb", new UserDbComponent<LevelDb>);
+#endif
   // NOTE: register a legacy_userdb component in your plugin if you wish to
   // upgrade userdbs from an old file format (eg. TreeDb) during maintenance.
   // r.Register("legacy_userdb", ...);

@@ -21,9 +21,9 @@ namespace rime {
 static const char* kMetaCharacter = "\x01";
 
 static leveldb::Cache* SharedBlockCache() {
-  // The in-memory user dict cache serves most lookups, so LevelDB only backs
-  // point reads/writes and infrequent scans. Share one small block cache across
-  // all user dbs instead of letting each DB allocate its default 8MB cache.
+  // CacheDb serves most reads of user dbs from memory, so LevelDB mostly
+  // loads ranges and writes. Share one small block cache across all user dbs
+  // instead of letting each allocate its default 8MB cache.
   static leveldb::Cache* cache = leveldb::NewLRUCache(2 << 20);
   return cache;
 }
