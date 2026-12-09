@@ -341,6 +341,7 @@ void UserDictionary::DfsLookup(const SyllableGraph& syll_graph,
 
 // Build sorted cache from DB at load time.
 bool UserDictionary::BuildCache() {
+  cache_state_->transaction_cache_valid = false;
   cache_built_ = false;
   cache_.clear();
   cache_blob_.clear();
@@ -926,7 +927,15 @@ bool UserDictionary::NewTransaction() {
     return false;
   CommitPendingTransaction();
   transaction_time_ = time(nullptr);
-  return db->BeginTransaction();
+  if (!db->BeginTransaction())
+    return false;
+#if RIME_USER_DICT_CACHE_ENABLED
+  // pending_ also contains committed changes not yet folded into cache_.
+  cache_state_->transaction_pending = pending_;
+  cache_state_->transaction_cache_valid =
+      cache_built_ && cache_built_tick_ == tick_;
+#endif
+  return true;
 }
 
 bool UserDictionary::RevertRecentTransaction() {
@@ -937,12 +946,20 @@ bool UserDictionary::RevertRecentTransaction() {
     return false;
   if (!db->AbortTransaction())
     return false;
-  // DB was rolled back; pending_ and cache_ are now inconsistent
-  pending_.clear();
+  bool fetched_tick = FetchTickCount();
 #if RIME_USER_DICT_CACHE_ENABLED
-  cache_built_ = false;
+  if (cache_state_->transaction_cache_valid && cache_built_ && fetched_tick) {
+    pending_.swap(cache_state_->transaction_pending);
+    cache_built_tick_ = tick_;
+  } else {
+    pending_.clear();
+    cache_built_ = false;
+  }
+#else
+  (void)fetched_tick;
 #endif
-  FetchTickCount();
+  cache_state_->transaction_pending.clear();
+  cache_state_->transaction_cache_valid = false;
   return true;
 }
 
@@ -950,6 +967,10 @@ bool UserDictionary::CommitPendingTransaction() {
   auto db = As<Transactional>(db_);
   if (db && db->in_transaction()) {
     bool committed = db->CommitTransaction();
+    if (!db->in_transaction()) {
+      cache_state_->transaction_pending.clear();
+      cache_state_->transaction_cache_valid = false;
+    }
     if (!committed && !db->in_transaction()) {
       pending_.clear();
       cache_built_ = false;

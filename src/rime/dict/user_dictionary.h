@@ -135,6 +135,8 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
     std::string cache_blob;
     vector<CacheEntry> cache;
     std::unordered_map<string, PendingUpdate> pending;
+    std::unordered_map<string, PendingUpdate> transaction_pending;
+    bool transaction_cache_valid = false;
   };
 
   static an<CacheState> GetCacheState(const an<Db>& db);
