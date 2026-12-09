@@ -327,7 +327,12 @@ TEST_F(LoggingTest, MirrorsErrorsToStderrWhenLoggingToFile) {
   }
   captured = ReadFile(capture_path);
 
+#ifdef RIME_ALSO_LOG_TO_STDERR
+  // every message is mirrored, not only errors
+  EXPECT_NE(std::string::npos, captured.find("info-not-mirrored"));
+#else
   EXPECT_EQ(std::string::npos, captured.find("info-not-mirrored"));
+#endif
   EXPECT_NE(std::string::npos, captured.find("error-mirrored"));
 #else
   testing::internal::CaptureStderr();
@@ -335,7 +340,12 @@ TEST_F(LoggingTest, MirrorsErrorsToStderrWhenLoggingToFile) {
   LOG(ERROR) << "error-mirrored";
   const std::string captured = testing::internal::GetCapturedStderr();
 
+#ifdef RIME_ALSO_LOG_TO_STDERR
+  // every message is mirrored, not only errors
+  EXPECT_NE(std::string::npos, captured.find("info-not-mirrored"));
+#else
   EXPECT_EQ(std::string::npos, captured.find("info-not-mirrored"));
+#endif
   EXPECT_NE(std::string::npos, captured.find("error-mirrored"));
 #endif
 }
