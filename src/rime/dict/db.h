@@ -7,6 +7,7 @@
 #ifndef RIME_DB_H_
 #define RIME_DB_H_
 
+#include <atomic>
 #include <rime_api.h>
 #include <rime/common.h>
 #include <rime/component.h>
@@ -62,16 +63,19 @@ class Db : public Class<Db, const string&> {
   const path& file_path() const { return file_path_; }
   bool loaded() const { return loaded_; }
   bool readonly() const { return readonly_; }
-  bool disabled() const { return disabled_; }
-  void disable() { disabled_ = true; }
-  void enable() { disabled_ = false; }
+  // A db is disabled while a recovery task works on it in another thread.
+  // Atomic, so that once a thread sees the db enabled again, it also sees
+  // everything the recovery task did to it.
+  bool disabled() const { return disabled_.load(std::memory_order_acquire); }
+  void disable() { disabled_.store(true, std::memory_order_release); }
+  void enable() { disabled_.store(false, std::memory_order_release); }
 
  protected:
   string name_;
   path file_path_;
   bool loaded_ = false;
   bool readonly_ = false;
-  bool disabled_ = false;
+  std::atomic<bool> disabled_{false};
 };
 
 class Transactional {

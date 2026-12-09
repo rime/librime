@@ -186,8 +186,9 @@ bool UserDictionary::loaded() const {
   return db_ && !db_->disabled() && db_->loaded();
 }
 
+// A disabled db is being recovered in another thread; don't write to it.
 bool UserDictionary::readonly() const {
-  return db_ && db_->readonly();
+  return db_ && (db_->disabled() || db_->readonly());
 }
 
 // this is a one-pass scan for the user db which supports sequential access
@@ -369,6 +370,11 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
   string key;
   string value;
   string full_code;
+  if (!loaded()) {
+    if (resume_key)
+      *resume_key = kEnd;
+    return 0;
+  }
   auto accessor = db_->Query(input);
   if (!accessor || accessor->exhausted()) {
     if (resume_key)
@@ -425,6 +431,8 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry, int commits) {
 bool UserDictionary::UpdateEntry(const DictEntry& entry,
                                  int commits,
                                  const string& new_entry_prefix) {
+  if (!loaded())
+    return false;
   string code_str(entry.custom_code);
   if (code_str.empty()) {
     if (!TranslateCodeToString(entry.code, &code_str))
@@ -459,6 +467,8 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
 }
 
 bool UserDictionary::UpdateTickCount(TickCount increment) {
+  if (!loaded())
+    return false;
   tick_ += increment;
   try {
     return db_->MetaUpdate("/tick", std::to_string(tick_));
@@ -491,7 +501,7 @@ bool UserDictionary::FetchTickCount() {
 
 bool UserDictionary::NewTransaction() {
   auto db = As<Transactional>(db_);
-  if (!db)
+  if (!db || !loaded())
     return false;
   CommitPendingTransaction();
   transaction_time_ = time(nullptr);
@@ -500,7 +510,7 @@ bool UserDictionary::NewTransaction() {
 
 bool UserDictionary::RevertRecentTransaction() {
   auto db = As<Transactional>(db_);
-  if (!db || !db->in_transaction())
+  if (!db || !loaded() || !db->in_transaction())
     return false;
   if (time(nullptr) - transaction_time_ > 3 /*seconds*/)
     return false;
@@ -509,7 +519,7 @@ bool UserDictionary::RevertRecentTransaction() {
 
 bool UserDictionary::CommitPendingTransaction() {
   auto db = As<Transactional>(db_);
-  if (db && db->in_transaction()) {
+  if (db && loaded() && db->in_transaction()) {
     return db->CommitTransaction();
   }
   return false;
