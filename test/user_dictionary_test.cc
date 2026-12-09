@@ -2,6 +2,8 @@
 // Copyright RIME Developers
 // Distributed under the BSD License
 //
+#include <atomic>
+#include <thread>
 #include <type_traits>
 #include <gtest/gtest.h>
 #include <rime/common.h>
@@ -279,6 +281,94 @@ TYPED_TEST(UserDictionaryTest, ResumeKeyMarksTheEndOfMatches) {
   if constexpr (std::is_same_v<TypeParam, CachedLevelDbBackend>) {
     EXPECT_EQ("pa \t怕", resume_key);
   }
+}
+
+// While a recovery task works on a disabled db in another thread, the user
+// dictionary must neither read nor write it.
+TYPED_TEST(UserDictionaryTest, DisabledDbIsNotTouched) {
+  this->AddEntry("ni", "你");
+  ASSERT_NE(nullptr, this->FindWord("ni", "你"));
+  size_t loads = 0;
+  if constexpr (std::is_same_v<TypeParam, CachedLevelDbBackend>)
+    loads = this->db->chunk_loads();
+
+  this->db->disable();
+  EXPECT_FALSE(this->ud->loaded());
+  EXPECT_TRUE(this->ud->readonly());
+  UserDictEntryIterator iter;
+  string resume_key;
+  EXPECT_EQ(0u, this->ud->LookupWords(&iter, "pa", true, 0, &resume_key));
+  EXPECT_EQ("\xff", resume_key);
+  EXPECT_EQ(nullptr, this->FindInGraph("ni", "你"));
+  EXPECT_FALSE(this->ud->NewTransaction());
+  EXPECT_FALSE(this->ud->UpdateEntry(this->Phrase("ni", "泥"), 1));
+  EXPECT_FALSE(this->ud->UpdateTickCount(1));
+  if constexpr (std::is_same_v<TypeParam, CachedLevelDbBackend>) {
+    EXPECT_EQ(loads, this->db->chunk_loads());
+  }
+  // the recovery task writes, then enables the db
+  this->AddEntry("pa", "怕");
+  this->db->enable();
+  EXPECT_FALSE(this->ud->readonly());
+  EXPECT_NE(nullptr, this->FindWord("pa", "怕"));
+  EXPECT_EQ(nullptr, this->FindWord("ni", "泥"));
+  EXPECT_TRUE(this->ud->UpdateEntry(this->Phrase("ni", "泥"), 1));
+  EXPECT_NE(nullptr, this->FindWord("ni", "泥"));
+}
+
+// A recovery task restoring a snapshot in another thread, while the engine
+// keeps looking up and committing.
+template <class DbType>
+void RunRecoveryWhileTyping(const string& name) {
+  BuildSysDict();
+  auto db = New<DbType>(path{name + ".userdb"}, name);
+  if (db->Exists())
+    db->Remove();
+  ASSERT_TRUE(db->Open());
+  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
+  UserDictionary ud(name, db);
+  ud.Attach(sys_dict->primary_table(), sys_dict->prism());
+  ASSERT_TRUE(ud.Load());
+
+  db->disable();  // as UserDbRecoveryTask does before it is scheduled
+  std::atomic<bool> done{false};
+  std::thread recovery([&] {
+    UserDbValue v;
+    v.commits = 1;
+    v.dee = 0.5;
+    v.tick = 50;
+    for (int i = 0; i < 3000; ++i)
+      db->Update("ni \trestored" + std::to_string(i), v.Pack());
+    done = true;
+  });
+  DictEntry phrase;
+  phrase.text = "你";
+  phrase.custom_code = "ni ";
+  size_t lookups_while_disabled = 0;
+  while (!done) {
+    UserDictEntryIterator iter;
+    lookups_while_disabled += ud.LookupWords(&iter, "ni", true, 0, nullptr);
+    if (!ud.readonly() && ud.NewTransaction()) {
+      ud.UpdateEntry(phrase, 1);
+      ud.RevertRecentTransaction();
+    }
+  }
+  recovery.join();
+  db->enable();
+  // nothing was read or written while recovering, and the restore is intact
+  EXPECT_EQ(0u, lookups_while_disabled);
+  UserDictEntryIterator iter;
+  EXPECT_EQ(3000u, ud.LookupWords(&iter, "ni", true, 0, nullptr));
+  db->Close();
+  db->Remove();
+}
+
+TEST(UserDictionaryRecoveryTest, EngineStaysOffCacheDbDuringRecovery) {
+  RunRecoveryWhileTyping<UserDbWrapper<CachedLevelDb>>("recovery_cached_test");
+}
+
+TEST(UserDictionaryRecoveryTest, EngineStaysOffLevelDbDuringRecovery) {
+  RunRecoveryWhileTyping<UserDbWrapper<LevelDb>>("recovery_leveldb_test");
 }
 
 namespace {
