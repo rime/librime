@@ -63,6 +63,7 @@ class DbSource : public Source {
 
   bool MetaGet(string* key, string* value) override;
   bool Get(string* key, string* value) override;
+  bool failed() const;
 
  protected:
   Db* db_;

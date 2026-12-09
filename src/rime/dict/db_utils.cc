@@ -47,4 +47,8 @@ bool DbSource::Get(string* key, string* value) {
   return data_ && data_->GetNextRecord(key, value);
 }
 
+bool DbSource::failed() const {
+  return !metadata_ || metadata_->failed() || !data_ || data_->failed();
+}
+
 }  // namespace rime
