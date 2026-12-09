@@ -36,6 +36,27 @@ void BuildSysDict() {
   ASSERT_TRUE(sys_dict->Load());
 }
 
+an<DictEntry> FindInGraph(UserDictionary* dict,
+                          const string& input,
+                          const string& text,
+                          size_t predict_word_from_depth = 0) {
+  SyllableGraph graph;
+  Syllabifier syllabifier;
+  if (syllabifier.BuildSyllableGraph(input, *sys_dict->prism(), &graph) <= 0)
+    return nullptr;
+  auto result = dict->Lookup(graph, 0, 0, predict_word_from_depth);
+  if (!result)
+    return nullptr;
+  for (auto& group : *result) {
+    for (auto& iter = group.second; !iter.exhausted(); iter.Next()) {
+      auto e = iter.Peek();
+      if (e && e->text == text)
+        return e;
+    }
+  }
+  return nullptr;
+}
+
 struct CachedLevelDbBackend {
   using DbType = UserDbWrapper<CachedLevelDb>;
   static path file() { return path{"user_dict_test.userdb"}; }
@@ -109,28 +130,6 @@ class UserDictionaryTest : public ::testing::Test {
     return nullptr;
   }
 
-  an<DictEntry> FindInGraph(const string& input,
-                            const string& text,
-                            size_t predict_word_from_depth = 0,
-                            UserDictionary* dict = nullptr) {
-    SyllableGraph graph;
-    Syllabifier syllabifier;
-    if (syllabifier.BuildSyllableGraph(input, *sys_dict->prism(), &graph) <= 0)
-      return nullptr;
-    auto result = (dict ? dict : ud.get())
-                      ->Lookup(graph, 0, 0, predict_word_from_depth, 0);
-    if (!result)
-      return nullptr;
-    for (auto& group : *result) {
-      for (auto& iter = group.second; !iter.exhausted(); iter.Next()) {
-        auto e = iter.Peek();
-        if (e && e->text == text)
-          return e;
-      }
-    }
-    return nullptr;
-  }
-
   an<DbType> db;
   the<UserDictionary> ud;
 };
@@ -169,15 +168,15 @@ TYPED_TEST(UserDictionaryTest, MultipleCodeSyllables) {
 TYPED_TEST(UserDictionaryTest, GraphLookup) {
   this->AddEntry("ni", "你");
   this->AddEntry("ni hao", "你好");
-  EXPECT_NE(nullptr, this->FindInGraph("ni", "你"));
-  EXPECT_NE(nullptr, this->FindInGraph("nihao", "你好"));
-  EXPECT_EQ(nullptr, this->FindInGraph("ni", "你好"));
+  EXPECT_NE(nullptr, FindInGraph(this->ud.get(), "ni", "你"));
+  EXPECT_NE(nullptr, FindInGraph(this->ud.get(), "nihao", "你好"));
+  EXPECT_EQ(nullptr, FindInGraph(this->ud.get(), "ni", "你好"));
 }
 
 TYPED_TEST(UserDictionaryTest, PredictiveGraphLookup) {
   this->AddEntry("ni", "你");
   this->AddEntry("ni hao", "你好");
-  auto e = this->FindInGraph("ni", "你好", 1);
+  auto e = FindInGraph(this->ud.get(), "ni", "你好", 1);
   ASSERT_NE(nullptr, e);
   EXPECT_GT(e->matching_code_size, 0u);
 }
@@ -189,7 +188,7 @@ TYPED_TEST(UserDictionaryTest, WritesAreVisibleToLaterLookups) {
   this->AddEntry("ni", "泥");
   this->AddEntry("ni hao", "你好");
   EXPECT_NE(nullptr, this->FindWord("ni", "泥"));
-  EXPECT_NE(nullptr, this->FindInGraph("nihao", "你好"));
+  EXPECT_NE(nullptr, FindInGraph(this->ud.get(), "nihao", "你好"));
 }
 
 TYPED_TEST(UserDictionaryTest, UpdateEntry) {
@@ -221,7 +220,7 @@ TYPED_TEST(UserDictionaryTest, DeleteThenRecommitRevivesEntry) {
   ASSERT_NE(nullptr, this->FindWord("ni hao", "你好"));
   ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni hao", "你好"), -1));
   EXPECT_EQ(nullptr, this->FindWord("ni hao", "你好"));
-  EXPECT_EQ(nullptr, this->FindInGraph("nihao", "你好"));
+  EXPECT_EQ(nullptr, FindInGraph(this->ud.get(), "nihao", "你好"));
   ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni hao", "你好"), 1));
   auto e = this->FindWord("ni hao", "你好");
   ASSERT_NE(nullptr, e);
@@ -299,7 +298,7 @@ TYPED_TEST(UserDictionaryTest, DisabledDbIsNotTouched) {
   string resume_key;
   EXPECT_EQ(0u, this->ud->LookupWords(&iter, "pa", true, 0, &resume_key));
   EXPECT_EQ("\xff", resume_key);
-  EXPECT_EQ(nullptr, this->FindInGraph("ni", "你"));
+  EXPECT_EQ(nullptr, FindInGraph(this->ud.get(), "ni", "你"));
   EXPECT_FALSE(this->ud->NewTransaction());
   EXPECT_FALSE(this->ud->UpdateEntry(this->Phrase("ni", "泥"), 1));
   EXPECT_FALSE(this->ud->UpdateTickCount(1));
@@ -371,6 +370,313 @@ TEST(UserDictionaryRecoveryTest, EngineStaysOffLevelDbDuringRecovery) {
   RunRecoveryWhileTyping<UserDbWrapper<LevelDb>>("recovery_leveldb_test");
 }
 
+// Transactions are supported by the LevelDb backend only.
+TEST(UserDictionaryTransactionTest, RevertRestoresEntriesAndTick) {
+  BuildSysDict();
+  auto db = New<UserDbWrapper<CachedLevelDb>>(path{"user_dict_txn_test.userdb"},
+                                              "user_dict_txn_test");
+  if (db->Exists())
+    db->Remove();
+  ASSERT_TRUE(db->Open());
+  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
+  UserDictionary ud("user_dict_txn_test", db);
+  ud.Attach(sys_dict->primary_table(), sys_dict->prism());
+  ASSERT_TRUE(ud.Load());
+
+  DictEntry phrase;
+  phrase.text = "你";
+  phrase.custom_code = "ni ";
+  ASSERT_TRUE(ud.NewTransaction());
+  ASSERT_TRUE(ud.UpdateEntry(phrase, 1));
+  ASSERT_TRUE(ud.CommitPendingTransaction());
+  UserDictEntryIterator iter;
+  ASSERT_EQ(1u, ud.LookupWords(&iter, "ni", false));
+  size_t loads = db->chunk_loads();
+  TickCount tick = ud.tick();
+
+  // commit again, then revert, as a backspace right after a commit does
+  ASSERT_TRUE(ud.NewTransaction());
+  ASSERT_TRUE(ud.UpdateEntry(phrase, 1));
+  EXPECT_EQ(tick + 1, ud.tick());
+  ASSERT_TRUE(ud.RevertRecentTransaction());
+  EXPECT_EQ(tick, ud.tick());
+
+  UserDictEntryIterator after;
+  ASSERT_EQ(1u, ud.LookupWords(&after, "ni", false));
+  EXPECT_EQ(1, after.Peek()->commit_count);
+  // the revert reloads only the chunk it wrote to
+  EXPECT_EQ(loads + 1, db->chunk_loads());
+
+  db->Close();
+  db->Remove();
+}
+
+namespace {
+
+// A user db whose entry or tick writes can be made to fail.
+class FlakyUserDb : public UserDbWrapper<CachedLevelDb> {
+ public:
+  using UserDbWrapper<CachedLevelDb>::UserDbWrapper;
+
+  bool Update(const string& key, const string& value) override {
+    bool tick = key == "\x01/tick";
+    if (tick ? fail_tick_writes : fail_entry_writes)
+      return false;
+    return UserDbWrapper<CachedLevelDb>::Update(key, value);
+  }
+
+  // A failed commit loses the batch, as with LevelDb.
+  bool CommitTransaction() override {
+    if (fail_commits) {
+      AbortTransaction();
+      return false;
+    }
+    return UserDbWrapper<CachedLevelDb>::CommitTransaction();
+  }
+
+  bool fail_entry_writes = false;
+  bool fail_tick_writes = false;
+  bool fail_commits = false;
+};
+
+// Two dictionaries sharing one db, as two sessions with the same schema.
+class UserDictionarySharedDbTest : public ::testing::Test {
+ protected:
+  static void SetUpTestSuite() { BuildSysDict(); }
+
+  void SetUp() override {
+    db = New<FlakyUserDb>(path{"user_dict_shared_test.userdb"},
+                          "user_dict_shared_test");
+    if (db->Exists())
+      db->Remove();
+    ASSERT_TRUE(db->Open());
+    ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
+    first = NewDict();
+    second = NewDict();
+    phrase.text = "你好";
+    phrase.custom_code = "ni hao ";
+  }
+
+  void TearDown() override {
+    first.reset();
+    second.reset();
+    db->Close();
+    db->Remove();
+  }
+
+  the<UserDictionary> NewDict() {
+    auto dict = std::make_unique<UserDictionary>("user_dict_shared_test", db);
+    dict->Attach(sys_dict->primary_table(), sys_dict->prism());
+    EXPECT_TRUE(dict->Load());
+    return dict;
+  }
+
+  TickCount DbTick() {
+    string value;
+    return db->MetaFetch("/tick", &value) ? std::stoul(value) : 0;
+  }
+
+  an<FlakyUserDb> db;
+  the<UserDictionary> first;
+  the<UserDictionary> second;
+  DictEntry phrase;
+};
+
+}  // namespace
+
+// A phrase learned twice in one transaction, as when a composition holds it
+// twice, counts twice.
+TEST_F(UserDictionarySharedDbTest, LearningTwiceInOneTransaction) {
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  auto found = FindInGraph(first.get(), "nihao", "你好");
+  ASSERT_NE(nullptr, found);
+  EXPECT_EQ(2, found->commit_count);
+  ASSERT_TRUE(first->CommitPendingTransaction());
+  found = FindInGraph(NewDict().get(), "nihao", "你好");
+  ASSERT_NE(nullptr, found);
+  EXPECT_EQ(2, found->commit_count);
+}
+
+// Learning in a transaction shows in every dictionary right away, and a
+// revert from any of them undoes it for all.
+TEST_F(UserDictionarySharedDbTest, PendingLearnsAreSharedAndUndone) {
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(second->UpdateEntry(phrase, 1));
+  auto found = FindInGraph(first.get(), "nihao", "你好");
+  ASSERT_NE(nullptr, found);
+  EXPECT_EQ(2, found->commit_count);
+  EXPECT_NE(nullptr, FindInGraph(second.get(), "nihao", "你好"));
+  ASSERT_TRUE(first->RevertRecentTransaction());
+  EXPECT_EQ(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+  EXPECT_EQ(nullptr, FindInGraph(second.get(), "nihao", "你好"));
+
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(first->CommitPendingTransaction());
+  ASSERT_NE(nullptr, FindInGraph(second.get(), "nihao", "你好"));
+
+  ASSERT_TRUE(second->NewTransaction());
+  ASSERT_TRUE(second->UpdateEntry(phrase, -1));
+  EXPECT_EQ(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+  ASSERT_TRUE(second->RevertRecentTransaction());
+  EXPECT_NE(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+  EXPECT_NE(nullptr, FindInGraph(second.get(), "nihao", "你好"));
+}
+
+// A dictionary reverts only the transaction it opened: a Backspace in one
+// session must not undo what another session just learned.
+TEST_F(UserDictionarySharedDbTest, RevertOnlyOwnTransaction) {
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  DictEntry other;
+  other.text = "泥";
+  other.custom_code = "ni ";
+  ASSERT_TRUE(second->NewTransaction());  // commits the first transaction
+  ASSERT_TRUE(second->UpdateEntry(other, 1));
+  EXPECT_FALSE(first->RevertRecentTransaction());
+  EXPECT_NE(nullptr, FindInGraph(first.get(), "ni", "泥"));
+  EXPECT_NE(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+  EXPECT_TRUE(second->RevertRecentTransaction());
+  EXPECT_EQ(nullptr, FindInGraph(first.get(), "ni", "泥"));
+  EXPECT_NE(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+}
+
+// The tick only moves forward, whichever dictionary learns.
+TEST_F(UserDictionarySharedDbTest, TickNeverGoesBack) {
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  EXPECT_EQ(102u, DbTick());
+  ASSERT_TRUE(second->UpdateEntry(phrase, 1));
+  EXPECT_EQ(103u, DbTick());
+  EXPECT_EQ(103u, second->tick());
+  // in a transaction too
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(second->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(first->CommitPendingTransaction());
+  EXPECT_EQ(105u, DbTick());
+}
+
+TEST_F(UserDictionarySharedDbTest,
+       ObserverDiscardsTickFromRevertedTransaction) {
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  UserDictEntryIterator iter;
+  ASSERT_EQ(1u, second->LookupWords(&iter, "ni hao", false));
+  ASSERT_EQ(102u, second->tick());
+  ASSERT_TRUE(first->RevertRecentTransaction());
+  ASSERT_EQ(100u, DbTick());
+
+  ASSERT_TRUE(second->NewTransaction());
+  ASSERT_TRUE(second->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(second->CommitPendingTransaction());
+  ASSERT_TRUE(db->Close());
+  ASSERT_TRUE(db->Open());
+  EXPECT_EQ(101u, DbTick());
+  string value;
+  ASSERT_TRUE(db->Fetch(phrase.custom_code + '\t' + phrase.text, &value));
+  EXPECT_EQ(101u, UserDbValue(value).tick);
+}
+
+// Every update advances the tick: learning, reinforcing and deleting.
+TEST_F(UserDictionarySharedDbTest, EveryUpdateAdvancesTick) {
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  EXPECT_EQ(101u, DbTick());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 0));
+  EXPECT_EQ(102u, DbTick());
+  ASSERT_TRUE(first->UpdateEntry(phrase, -1));
+  EXPECT_EQ(103u, DbTick());
+}
+
+// The entry and the tick are written together, or not at all.
+TEST_F(UserDictionarySharedDbTest, FailedWritesLearnNothing) {
+  for (bool in_transaction : {false, true}) {
+    for (bool fail_tick : {false, true}) {
+      SCOPED_TRACE(string(in_transaction ? "in transaction, " : "") +
+                   (fail_tick ? "tick write fails" : "entry write fails"));
+      if (in_transaction) {
+        ASSERT_TRUE(first->NewTransaction());
+      }
+      db->fail_tick_writes = fail_tick;
+      db->fail_entry_writes = !fail_tick;
+      EXPECT_FALSE(first->UpdateEntry(phrase, 1));
+      db->fail_tick_writes = false;
+      db->fail_entry_writes = false;
+      if (in_transaction) {
+        first->CommitPendingTransaction();
+      }
+      EXPECT_EQ(100u, DbTick());
+      EXPECT_EQ(100u, first->tick());
+      EXPECT_EQ(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+    }
+  }
+}
+
+TEST_F(UserDictionarySharedDbTest, FailedTickWriteRestoresPrefixedEntry) {
+  const string key = "x" + phrase.custom_code + '\t' + phrase.text;
+  const string previous = "c=7 d=1 t=90";
+  ASSERT_TRUE(db->Update(key, previous));
+  ASSERT_TRUE(first->NewTransaction());
+  db->fail_tick_writes = true;
+  EXPECT_FALSE(first->UpdateEntry(phrase, 1, "x"));
+  db->fail_tick_writes = false;
+  ASSERT_TRUE(first->CommitPendingTransaction());
+  string value;
+  ASSERT_TRUE(db->Fetch(key, &value));
+  EXPECT_EQ(previous, value);
+}
+
+// A dictionary commits only the transaction it opened: another session
+// finishing its own must not take away this one's undo.
+TEST_F(UserDictionarySharedDbTest, CommitOnlyOwnTransaction) {
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  EXPECT_FALSE(second->CommitPendingTransaction());
+  second.reset();  // a session ending commits its pending transaction
+  EXPECT_TRUE(first->RevertRecentTransaction());
+  EXPECT_EQ(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+  EXPECT_EQ(100u, DbTick());
+}
+
+// A learn whose own commit fails leaves the tick where it was.
+TEST_F(UserDictionarySharedDbTest, FailedCommitOfSingleUpdate) {
+  db->fail_commits = true;
+  EXPECT_FALSE(first->UpdateEntry(phrase, 1));
+  db->fail_commits = false;
+  EXPECT_EQ(100u, first->tick());
+  EXPECT_EQ(100u, DbTick());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  EXPECT_EQ(101u, DbTick());
+  auto found = FindInGraph(first.get(), "nihao", "你好");
+  ASSERT_NE(nullptr, found);
+  EXPECT_EQ(1, found->commit_count);
+}
+
+// A new transaction after the pending one failed to commit starts clean.
+TEST_F(UserDictionarySharedDbTest, NewTransactionAfterFailedCommit) {
+  ASSERT_TRUE(first->NewTransaction());
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  db->fail_commits = true;
+  EXPECT_TRUE(first->NewTransaction());
+  db->fail_commits = false;
+  EXPECT_EQ(100u, first->tick());
+  EXPECT_EQ(nullptr, FindInGraph(first.get(), "nihao", "你好"));
+  ASSERT_TRUE(first->UpdateEntry(phrase, 1));
+  ASSERT_TRUE(first->CommitPendingTransaction());
+  EXPECT_EQ(101u, DbTick());
+}
+
+// Reload() picks up changes made to the db from outside, as by sync.
+TEST_F(UserDictionarySharedDbTest, ReloadAfterOutsideChanges) {
+  ASSERT_TRUE(db->MetaUpdate("/tick", "500"));
+  ASSERT_TRUE(first->Reload());
+  EXPECT_EQ(500u, first->tick());
+}
+
 namespace {
 
 // A LevelDb whose range reads fail after a few records, as on a disk error.
@@ -406,7 +712,7 @@ class FailingScansDb : public LevelDb {
 // Learning builds on the stored count, though reading its range fails.
 TEST(UserDictionaryReadErrorTest, LearningKeepsTheCount) {
   auto db = New<CacheDb<FailingScansDb>>(path{"user_dict_error_test.userdb"},
-                                          "user_dict_error_test");
+                                         "user_dict_error_test");
   if (db->Exists())
     db->Remove();
   ASSERT_TRUE(db->Open());
@@ -438,4 +744,94 @@ TEST(UserDictionaryReadErrorTest, LearningKeepsTheCount) {
   EXPECT_EQ(8, v.commits);
   db->Close();
   db->Remove();
+}
+
+// Distinct phrases learned in one transaction each advance the tick, with
+// or without the cache.
+template <class DbType>
+void LearnTwoPhrasesInOneTransaction(const string& name) {
+  auto db = New<DbType>(path{name + ".userdb"}, name);
+  if (db->Exists())
+    db->Remove();
+  ASSERT_TRUE(db->Open());
+  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
+  {
+    UserDictionary ud(name, db);
+    ASSERT_TRUE(ud.Load());
+    DictEntry a;
+    a.text = "你好";
+    a.custom_code = "ni hao ";
+    DictEntry b;
+    b.text = "泥";
+    b.custom_code = "ni ";
+    ASSERT_TRUE(ud.NewTransaction());
+    ASSERT_TRUE(ud.UpdateEntry(a, 1));
+    ASSERT_TRUE(ud.UpdateEntry(b, 1));
+    ASSERT_TRUE(ud.CommitPendingTransaction());
+    EXPECT_EQ(102u, ud.tick());
+  }
+  string tick;
+  ASSERT_TRUE(db->MetaFetch("/tick", &tick));
+  EXPECT_EQ("102", tick);
+  db->Close();
+  db->Remove();
+}
+
+TEST(UserDictionaryTickTest, TwoLearnsInOneTransactionCached) {
+  LearnTwoPhrasesInOneTransaction<UserDbWrapper<CachedLevelDb>>(
+      "user_dict_tick_cached_test");
+}
+
+TEST(UserDictionaryTickTest, TwoLearnsInOneTransactionUncached) {
+  LearnTwoPhrasesInOneTransaction<UserDbWrapper<LevelDb>>(
+      "user_dict_tick_uncached_test");
+}
+
+// Two dictionaries learning in one shared transaction advance one tick, and
+// a phrase learned twice counts twice, with or without the cache.
+template <class DbType>
+void LearnFromTwoDictionariesInOneTransaction(const string& name) {
+  auto db = New<DbType>(path{name + ".userdb"}, name);
+  if (db->Exists())
+    db->Remove();
+  ASSERT_TRUE(db->Open());
+  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
+  DictEntry a;
+  a.text = "你好";
+  a.custom_code = "ni hao ";
+  DictEntry b;
+  b.text = "泥";
+  b.custom_code = "ni ";
+  {
+    UserDictionary first(name, db);
+    UserDictionary second(name, db);
+    ASSERT_TRUE(first.Load());
+    ASSERT_TRUE(second.Load());
+    ASSERT_TRUE(first.NewTransaction());
+    ASSERT_TRUE(first.UpdateEntry(a, 1));
+    ASSERT_TRUE(first.UpdateEntry(a, 1));
+    ASSERT_TRUE(second.UpdateEntry(b, 1));
+    EXPECT_EQ(103u, second.tick());
+    ASSERT_TRUE(first.CommitPendingTransaction());
+  }
+  string value;
+  ASSERT_TRUE(db->MetaFetch("/tick", &value));
+  EXPECT_EQ("103", value);
+  ASSERT_TRUE(db->Fetch(a.custom_code + '\t' + a.text, &value));
+  EXPECT_EQ(2, UserDbValue(value).commits);
+  EXPECT_EQ(102u, UserDbValue(value).tick);
+  ASSERT_TRUE(db->Fetch(b.custom_code + '\t' + b.text, &value));
+  EXPECT_EQ(103u, UserDbValue(value).tick);
+  db->Close();
+  db->Remove();
+}
+
+TEST(UserDictionaryTickTest, TwoDictionariesInOneTransactionCached) {
+  LearnFromTwoDictionariesInOneTransaction<UserDbWrapper<CachedLevelDb>>(
+      "user_dict_shared_tick_cached_test");
+}
+
+TEST(UserDictionaryTickTest, TwoDictionariesInOneTransactionUncached) {
+  LearnFromTwoDictionariesInOneTransaction<UserDbWrapper<LevelDb>>(
+      "user_dict_shared_tick_uncached_test");
 }

@@ -86,9 +86,12 @@ class Transactional {
   virtual bool AbortTransaction() { return false; }
   virtual bool CommitTransaction() { return false; }
   bool in_transaction() const { return in_transaction_; }
+  // Identifies the open transaction: changes whenever one begins.
+  size_t transaction_id() const { return transaction_id_; }
 
  protected:
   bool in_transaction_ = false;
+  size_t transaction_id_ = 0;
 };
 
 class Recoverable {
