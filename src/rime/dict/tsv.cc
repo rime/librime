@@ -81,6 +81,7 @@ int TsvWriter::operator()(Source* source) {
     return 0;
   LOG(INFO) << "writing tsv file: " << file_path_;
   std::ofstream fout(file_path_.c_str());
+  fout.exceptions(std::ios::failbit | std::ios::badbit);
   if (!file_description.empty()) {
     fout << "# " << file_description << std::endl;
   }

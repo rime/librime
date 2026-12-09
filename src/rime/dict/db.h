@@ -23,6 +23,8 @@ class DbAccessor {
   virtual bool Jump(const string& key) = 0;
   virtual bool GetNextRecord(string* key, string* value) = 0;
   virtual bool exhausted() = 0;
+  // Whether reading stopped because of an error rather than at the end.
+  virtual bool failed() { return false; }
 
  protected:
   bool MatchesPrefix(const string& key);

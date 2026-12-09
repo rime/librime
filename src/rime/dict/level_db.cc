@@ -39,6 +39,8 @@ struct LevelDbCursor {
 
   bool IsValid() const { return iterator && iterator->Valid(); }
 
+  bool Failed() const { return iterator && !iterator->status().ok(); }
+
   string GetKey() const { return iterator->key().ToString(); }
 
   string GetValue() const { return iterator->value().ToString(); }
@@ -147,6 +149,10 @@ bool LevelDbAccessor::GetNextRecord(string* key, string* value) {
   *value = cursor_->GetValue();
   cursor_->Next();
   return true;
+}
+
+bool LevelDbAccessor::failed() {
+  return cursor_->Failed();
 }
 
 bool LevelDbAccessor::exhausted() {
@@ -376,5 +382,15 @@ template <>
 RIME_DLL UserDbWrapper<LevelDb>::UserDbWrapper(const path& file_path,
                                                const string& db_name)
     : LevelDb(file_path, db_name, "userdb") {}
+
+template <>
+RIME_DLL string UserDbComponent<CachedLevelDb>::extension() const {
+  return ".userdb";
+}
+
+template <>
+RIME_DLL UserDbWrapper<CachedLevelDb>::UserDbWrapper(const path& file_path,
+                                                     const string& db_name)
+    : CachedLevelDb(file_path, db_name, "userdb") {}
 
 }  // namespace rime
