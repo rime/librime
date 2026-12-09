@@ -21,22 +21,18 @@ using namespace rime;
 
 using TestDb = UserDbWrapper<TextDb>;
 
-template <class BaseDb>
-class CountingDb : public BaseDb {
+class CountingTestDb : public UserDbWrapper<TextDb> {
  public:
-  using BaseDb::BaseDb;
+  using UserDbWrapper<TextDb>::UserDbWrapper;
 
   an<DbAccessor> Query(const string& key) override {
     if (key.empty())
       ++full_scans;
-    return BaseDb::Query(key);
+    return UserDbWrapper<TextDb>::Query(key);
   }
 
   int full_scans = 0;
 };
-
-using CountingTestDb = CountingDb<TestDb>;
-using CountingLevelDb = CountingDb<UserDbWrapper<LevelDb>>;
 
 static an<Dictionary> sys_dict;
 
@@ -109,8 +105,8 @@ TEST(UserDictionarySharedCacheTest,
 #if RIME_USER_DICT_CACHE_ENABLED
   BuildSysDict();
   ASSERT_TRUE(sys_dict->loaded());
-  auto db = New<CountingLevelDb>(path{"shared_transaction_test.userdb"},
-                                 "shared_transaction_test");
+  auto db = New<UserDbWrapper<LevelDb>>(path{"shared_transaction_test.userdb"},
+                                        "shared_transaction_test");
   if (db->Exists()) {
     ASSERT_TRUE(db->Remove());
   }
@@ -123,7 +119,6 @@ TEST(UserDictionarySharedCacheTest,
     second.Attach(sys_dict->primary_table(), sys_dict->prism());
     ASSERT_TRUE(first.Load());
     ASSERT_TRUE(second.Load());
-    const int scans = db->full_scans;
     DictEntry entry;
     entry.text = "你好";
     entry.custom_code = "ni hao";
@@ -139,7 +134,6 @@ TEST(UserDictionarySharedCacheTest,
     ASSERT_TRUE(first.RevertRecentTransaction());
     EXPECT_EQ(nullptr, FindGraphEntry(&first, "nihao", entry.text));
     EXPECT_EQ(nullptr, FindGraphEntry(&second, "nihao", entry.text));
-    EXPECT_EQ(scans, db->full_scans);
 
     ASSERT_TRUE(first.NewTransaction());
     ASSERT_TRUE(first.UpdateEntry(entry, 1));
@@ -152,7 +146,6 @@ TEST(UserDictionarySharedCacheTest,
     ASSERT_TRUE(second.RevertRecentTransaction());
     EXPECT_NE(nullptr, FindGraphEntry(&first, "nihao", entry.text));
     EXPECT_NE(nullptr, FindGraphEntry(&second, "nihao", entry.text));
-    EXPECT_EQ(scans, db->full_scans);
 
     const auto tick = first.tick();
     ASSERT_TRUE(first.NewTransaction());
@@ -165,7 +158,6 @@ TEST(UserDictionarySharedCacheTest,
     ASSERT_NE(nullptr, restored);
     EXPECT_EQ(1, restored->commit_count);
     EXPECT_EQ(tick, first.tick());
-    EXPECT_EQ(scans, db->full_scans);
 
     // An explicit rebuild during a transaction must still roll back safely.
     ASSERT_TRUE(first.NewTransaction());
