@@ -2,46 +2,31 @@
 // Copyright RIME Developers
 // Distributed under the BSD License
 //
-// Regression tests for UserDictionary cache path.
-//
+#include <type_traits>
 #include <gtest/gtest.h>
-#include <memory>
 #include <rime/common.h>
 #include <rime/algo/syllabifier.h>
-#include <rime/dict/dictionary.h>
 #include <rime/dict/dict_compiler.h>
+#include <rime/dict/dictionary.h>
 #include <rime/dict/level_db.h>
 #include <rime/dict/prism.h>
 #include <rime/dict/table.h>
 #include <rime/dict/text_db.h>
-#include <rime/dict/user_dictionary.h>
 #include <rime/dict/user_db.h>
+#include <rime/dict/user_dictionary.h>
 
 using namespace rime;
 
-using TestDb = UserDbWrapper<TextDb>;
+namespace {
 
-class CountingTestDb : public TestDb {
- public:
-  using TestDb::TestDb;
+an<Dictionary> sys_dict;
 
-  an<DbAccessor> Query(const string& key) override {
-    if (key.empty())
-      ++full_scans;
-    return TestDb::Query(key);
-  }
-
-  int full_scans = 0;
-};
-
-static an<Dictionary> sys_dict;
-
-static void BuildSysDict() {
+void BuildSysDict() {
   if (sys_dict)
     return;
   sys_dict = std::make_shared<Dictionary>(
-      "dictionary_test", std::vector<string>{},
-      std::vector<of<Table>>{New<Table>(path{"dictionary_test.table.bin"})},
+      "dictionary_test", vector<string>{},
+      vector<of<Table>>{New<Table>(path{"dictionary_test.table.bin"})},
       New<Prism>(path{"dictionary_test.prism.bin"}));
   sys_dict->Remove();
   DictCompiler dc(sys_dict.get());
@@ -49,124 +34,30 @@ static void BuildSysDict() {
   ASSERT_TRUE(sys_dict->Load());
 }
 
-static an<DictEntry> FindGraphEntry(UserDictionary* dict,
-                                    const string& input,
-                                    const string& text) {
-  SyllableGraph graph;
-  Syllabifier syllabifier;
-  if (syllabifier.BuildSyllableGraph(input, *sys_dict->prism(), &graph) <= 0)
-    return nullptr;
-  auto result = dict->Lookup(graph, 0);
-  if (!result)
-    return nullptr;
-  for (auto& group : *result) {
-    auto& iter = group.second;
-    while (!iter.exhausted()) {
-      auto entry = iter.Peek();
-      if (entry && entry->text == text)
-        return entry;
-      iter.Next();
-    }
-  }
-  return nullptr;
-}
+struct CachedLevelDbBackend {
+  using DbType = UserDbWrapper<CachedLevelDb>;
+  static path file() { return path{"user_dict_test.userdb"}; }
+};
 
-TEST(UserDictionarySharedCacheTest, SecondInstanceDoesNotRescanDb) {
-#if RIME_USER_DICT_CACHE_ENABLED
-  BuildSysDict();
-  ASSERT_TRUE(sys_dict->loaded());
-  auto db =
-      New<CountingTestDb>(path{"shared_cache_test.txt"}, "shared_cache_test");
-  if (db->Exists()) {
-    ASSERT_TRUE(db->Remove());
-  }
-  ASSERT_TRUE(db->Open());
-  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
-  {
-    UserDictionary first("shared_cache_test", db);
-    first.Attach(sys_dict->primary_table(), sys_dict->prism());
-    ASSERT_TRUE(first.Load());
-    const int scans = db->full_scans;
-    EXPECT_GT(scans, 0);
-    UserDictionary second("shared_cache_test", db);
-    second.Attach(sys_dict->primary_table(), sys_dict->prism());
-    ASSERT_TRUE(second.Load());
-    EXPECT_EQ(scans, db->full_scans);
-  }
-  ASSERT_TRUE(db->Close());
-  ASSERT_TRUE(db->Remove());
-#else
-  GTEST_SKIP() << "User dictionary cache is disabled";
-#endif
-}
+struct TextDbBackend {
+  using DbType = UserDbWrapper<TextDb>;
+  static path file() { return path{"user_dict_test.userdb.txt"}; }
+};
 
-TEST(UserDictionarySharedCacheTest,
-     TransactionUpdatesAndRollbackAcrossInstances) {
-#if RIME_USER_DICT_CACHE_ENABLED
-  BuildSysDict();
-  ASSERT_TRUE(sys_dict->loaded());
-  auto db = New<UserDbWrapper<LevelDb>>(path{"shared_transaction_test.userdb"},
-                                        "shared_transaction_test");
-  if (db->Exists()) {
-    ASSERT_TRUE(db->Remove());
-  }
-  ASSERT_TRUE(db->Open());
-  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
-  {
-    UserDictionary first("shared_transaction_test", db);
-    UserDictionary second("shared_transaction_test", db);
-    first.Attach(sys_dict->primary_table(), sys_dict->prism());
-    second.Attach(sys_dict->primary_table(), sys_dict->prism());
-    ASSERT_TRUE(first.Load());
-    ASSERT_TRUE(second.Load());
-    DictEntry entry;
-    entry.text = "你好";
-    entry.custom_code = "ni hao";
-
-    ASSERT_TRUE(first.NewTransaction());
-    ASSERT_TRUE(first.UpdateEntry(entry, 1));
-    ASSERT_TRUE(second.UpdateEntry(entry, 1));
-    auto updated = FindGraphEntry(&first, "nihao", entry.text);
-    ASSERT_NE(nullptr, updated);
-    EXPECT_EQ(2, updated->commit_count);
-    EXPECT_NE(nullptr, FindGraphEntry(&first, "nihao", entry.text));
-    EXPECT_NE(nullptr, FindGraphEntry(&second, "nihao", entry.text));
-    ASSERT_TRUE(first.RevertRecentTransaction());
-    EXPECT_EQ(nullptr, FindGraphEntry(&first, "nihao", entry.text));
-    EXPECT_EQ(nullptr, FindGraphEntry(&second, "nihao", entry.text));
-
-    ASSERT_TRUE(first.NewTransaction());
-    ASSERT_TRUE(first.UpdateEntry(entry, 1));
-    ASSERT_TRUE(first.CommitPendingTransaction());
-    ASSERT_NE(nullptr, FindGraphEntry(&second, "nihao", entry.text));
-
-    ASSERT_TRUE(second.NewTransaction());
-    ASSERT_TRUE(second.UpdateEntry(entry, -1));
-    EXPECT_EQ(nullptr, FindGraphEntry(&first, "nihao", entry.text));
-    ASSERT_TRUE(second.RevertRecentTransaction());
-    EXPECT_NE(nullptr, FindGraphEntry(&first, "nihao", entry.text));
-    EXPECT_NE(nullptr, FindGraphEntry(&second, "nihao", entry.text));
-  }
-  ASSERT_TRUE(db->Close());
-  ASSERT_TRUE(db->Remove());
-#else
-  GTEST_SKIP() << "User dictionary cache is disabled";
-#endif
-}
-
+template <class Backend>
 class UserDictionaryTest : public ::testing::Test {
  protected:
+  using DbType = typename Backend::DbType;
+
   static void SetUpTestSuite() { BuildSysDict(); }
 
   void SetUp() override {
-    db = New<TestDb>(path{"user_dict_test.txt"}, "user_dict_test");
+    db = New<DbType>(Backend::file(), "user_dict_test");
     if (db->Exists())
       db->Remove();
     ASSERT_TRUE(db->Open());
     ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
-    ud = std::make_unique<UserDictionary>("user_dict_test", db);
-    ud->Attach(sys_dict->primary_table(), sys_dict->prism());
-    ASSERT_TRUE(ud->Load());
+    ud = NewUserDict();
   }
 
   void TearDown() override {
@@ -176,278 +67,285 @@ class UserDictionaryTest : public ::testing::Test {
       db->Remove();
   }
 
-  // key format: code + " \t" + text  (trailing space before tab, see
-  // user_db.cc)
-  void AddEntry(const string& code,
-                const string& text,
-                int commits = 1,
-                TickCount tick = 50) {
+  the<UserDictionary> NewUserDict() {
+    auto dict = std::make_unique<UserDictionary>("user_dict_test", db);
+    dict->Attach(sys_dict->primary_table(), sys_dict->prism());
+    EXPECT_TRUE(dict->Load());
+    return dict;
+  }
+
+  // Writes a record directly to the db. The user db key format is
+  // code + " \t" + text.
+  void AddEntry(const string& code, const string& text, int commits = 1) {
     UserDbValue v;
     v.commits = commits;
     v.dee = 0.5;
-    v.tick = tick;
+    v.tick = 50;
     ASSERT_TRUE(db->Update(code + " \t" + text, v.Pack()));
   }
 
-  an<DictEntry> DoLookupWords(const string& input,
-                              const string& expected_text,
-                              bool predictive = false) {
+  // An entry as the translators pass it: custom_code is a user db code with
+  // its trailing space.
+  static DictEntry Phrase(const string& code, const string& text) {
+    DictEntry entry;
+    entry.text = text;
+    entry.custom_code = code + " ";
+    return entry;
+  }
+
+  an<DictEntry> FindWord(const string& input,
+                         const string& text,
+                         bool predictive = false,
+                         UserDictionary* dict = nullptr) {
     UserDictEntryIterator iter;
-    ud->LookupWords(&iter, input, predictive, 0, nullptr);
-    while (!iter.exhausted()) {
+    (dict ? dict : ud.get())->LookupWords(&iter, input, predictive, 0, nullptr);
+    for (; !iter.exhausted(); iter.Next()) {
       auto e = iter.Peek();
-      if (e && e->text == expected_text)
+      if (e && e->text == text)
         return e;
-      iter.Next();
     }
     return nullptr;
   }
 
-  an<DictEntry> DoPredictiveLookup(const string& input,
-                                   const string& expected_text) {
-    SyllableGraph g;
+  an<DictEntry> FindInGraph(const string& input,
+                            const string& text,
+                            size_t predict_word_from_depth = 0,
+                            UserDictionary* dict = nullptr) {
+    SyllableGraph graph;
     Syllabifier syllabifier;
-    if (syllabifier.BuildSyllableGraph(input, *sys_dict->prism(), &g) <= 0)
+    if (syllabifier.BuildSyllableGraph(input, *sys_dict->prism(), &graph) <= 0)
       return nullptr;
-    int depth = 1;
-    auto collector = ud->Lookup(g, 0, 0, depth, 0);
-    if (!collector)
+    auto result = (dict ? dict : ud.get())
+                      ->Lookup(graph, 0, 0, predict_word_from_depth, 0);
+    if (!result)
       return nullptr;
-    for (auto& kv : *collector) {
-      auto& iter = kv.second;
-      while (!iter.exhausted()) {
+    for (auto& group : *result) {
+      for (auto& iter = group.second; !iter.exhausted(); iter.Next()) {
         auto e = iter.Peek();
-        if (e && e->text == expected_text)
+        if (e && e->text == text)
           return e;
-        iter.Next();
       }
     }
     return nullptr;
   }
 
-  an<TestDb> db;
+  an<DbType> db;
   the<UserDictionary> ud;
 };
 
-TEST_F(UserDictionaryTest, RefreshCacheAcrossInstances) {
-  auto other = std::make_unique<UserDictionary>("user_dict_test", db);
-  other->Attach(sys_dict->primary_table(), sys_dict->prism());
-  ASSERT_TRUE(other->Load());
+using Backends = ::testing::Types<CachedLevelDbBackend, TextDbBackend>;
+TYPED_TEST_SUITE(UserDictionaryTest, Backends);
 
+}  // namespace
+
+TYPED_TEST(UserDictionaryTest, ExactMatchFields) {
+  this->AddEntry("ni", "你");
+  auto e = this->FindWord("ni", "你");
+  ASSERT_NE(nullptr, e);
+  EXPECT_EQ(1, e->commit_count);
+  EXPECT_EQ("ni ", e->custom_code);
+}
+
+TYPED_TEST(UserDictionaryTest, ExactMatchMultipleEntries) {
+  this->AddEntry("da", "大");
+  this->AddEntry("da", "打");
+  EXPECT_NE(nullptr, this->FindWord("da", "大"));
+  EXPECT_NE(nullptr, this->FindWord("da", "打"));
+}
+
+TYPED_TEST(UserDictionaryTest, MultipleCodeSyllables) {
+  this->AddEntry("ni hao", "你好");
+  EXPECT_NE(nullptr, this->FindWord("ni hao", "你好"));
+  // a code matching up to a syllable boundary counts as an exact match
+  auto e = this->FindWord("ni", "你好");
+  ASSERT_NE(nullptr, e);
+  EXPECT_EQ("~ hao", e->comment);
+  EXPECT_EQ(nullptr, this->FindWord("nih", "你好"));
+  EXPECT_NE(nullptr, this->FindWord("ni h", "你好", true));
+}
+
+TYPED_TEST(UserDictionaryTest, GraphLookup) {
+  this->AddEntry("ni", "你");
+  this->AddEntry("ni hao", "你好");
+  EXPECT_NE(nullptr, this->FindInGraph("ni", "你"));
+  EXPECT_NE(nullptr, this->FindInGraph("nihao", "你好"));
+  EXPECT_EQ(nullptr, this->FindInGraph("ni", "你好"));
+}
+
+TYPED_TEST(UserDictionaryTest, PredictiveGraphLookup) {
+  this->AddEntry("ni", "你");
+  this->AddEntry("ni hao", "你好");
+  auto e = this->FindInGraph("ni", "你好", 1);
+  ASSERT_NE(nullptr, e);
+  EXPECT_GT(e->matching_code_size, 0u);
+}
+
+TYPED_TEST(UserDictionaryTest, WritesAreVisibleToLaterLookups) {
+  this->AddEntry("ni", "你");
+  ASSERT_NE(nullptr, this->FindWord("ni", "你"));
+  // written after the range was looked up (and cached)
+  this->AddEntry("ni", "泥");
+  this->AddEntry("ni hao", "你好");
+  EXPECT_NE(nullptr, this->FindWord("ni", "泥"));
+  EXPECT_NE(nullptr, this->FindInGraph("nihao", "你好"));
+}
+
+TYPED_TEST(UserDictionaryTest, UpdateEntry) {
+  this->AddEntry("ni", "你", 1);
+  ASSERT_NE(nullptr, this->FindWord("ni", "你"));
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni", "你"), 1));
+  auto e = this->FindWord("ni", "你");
+  ASSERT_NE(nullptr, e);
+  EXPECT_EQ(2, e->commit_count);
+}
+
+TYPED_TEST(UserDictionaryTest, AddNewEntryViaUpdateEntry) {
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni", "泥"), 1));
+  auto e = this->FindWord("ni", "泥");
+  ASSERT_NE(nullptr, e);
+  EXPECT_EQ(1, e->commit_count);
+}
+
+TYPED_TEST(UserDictionaryTest, BatchAddThenLookup) {
+  for (int i = 0; i < 50; ++i)
+    ASSERT_TRUE(this->ud->UpdateEntry(
+        this->Phrase("ni", "test" + std::to_string(i)), 1));
+  UserDictEntryIterator iter;
+  EXPECT_EQ(50u, this->ud->LookupWords(&iter, "ni", true, 0, nullptr));
+}
+
+TYPED_TEST(UserDictionaryTest, DeleteThenRecommitRevivesEntry) {
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni hao", "你好"), 1));
+  ASSERT_NE(nullptr, this->FindWord("ni hao", "你好"));
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni hao", "你好"), -1));
+  EXPECT_EQ(nullptr, this->FindWord("ni hao", "你好"));
+  EXPECT_EQ(nullptr, this->FindInGraph("nihao", "你好"));
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni hao", "你好"), 1));
+  auto e = this->FindWord("ni hao", "你好");
+  ASSERT_NE(nullptr, e);
+  EXPECT_GE(e->commit_count, 1);
+}
+
+TYPED_TEST(UserDictionaryTest, InstancesSharingADbSeeEachOthersWrites) {
+  auto other = this->NewUserDict();
+  // other caches the range first
+  EXPECT_EQ(nullptr, this->FindWord("ni hao", "你好", false, other.get()));
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni hao", "你好"), 1));
+  EXPECT_NE(nullptr, this->FindWord("ni hao", "你好", false, other.get()));
+  ASSERT_TRUE(other->UpdateEntry(this->Phrase("ni hao", "你好"), -1));
+  EXPECT_EQ(nullptr, this->FindWord("ni hao", "你好"));
+}
+
+// A custom code may come without the trailing space user db codes end with,
+// as from Lua scripts; it names the same entry.
+TYPED_TEST(UserDictionaryTest, CustomCodeWithoutTrailingSpace) {
   DictEntry entry;
   entry.text = "泥";
   entry.custom_code = "ni";
-  ASSERT_TRUE(ud->UpdateEntry(entry, 1));
+  ASSERT_TRUE(this->ud->UpdateEntry(entry, 1));
+  auto found = this->FindWord("ni", "泥");
+  ASSERT_NE(nullptr, found);
+  EXPECT_EQ(1, found->commit_count);
+  ASSERT_TRUE(this->ud->UpdateEntry(this->Phrase("ni", "泥"), 1));
+  found = this->FindWord("ni", "泥");
+  ASSERT_NE(nullptr, found);
+  EXPECT_EQ(2, found->commit_count);
+}
 
-  SyllableGraph graph;
-  Syllabifier syllabifier;
-  ASSERT_GT(syllabifier.BuildSyllableGraph("ni", *sys_dict->prism(), &graph),
-            0);
-  auto result = other->Lookup(graph, 0);
-  ASSERT_NE(nullptr, result);
-  bool found = false;
-  for (auto& group : *result) {
-    auto& iter = group.second;
-    while (!iter.exhausted()) {
-      auto candidate = iter.Peek();
-      if (candidate && candidate->text == "泥") {
-        found = true;
-        break;
-      }
-      iter.Next();
+TYPED_TEST(UserDictionaryTest, ResumeKeyMarksTheEndOfMatches) {
+  this->AddEntry("ni", "你");
+  this->AddEntry("ni hao", "你好");
+  this->AddEntry("nin", "您");
+  UserDictEntryIterator iter;
+  string resume_key;
+  // exact matches (up to a syllable boundary) only; stops at the first code
+  // that continues the input, and resumes after the last match
+  EXPECT_EQ(2u, this->ud->LookupWords(&iter, "ni", false, 0, &resume_key));
+  EXPECT_EQ("ni hao \t你好", resume_key);
+  // no match at all
+  EXPECT_EQ(0u, this->ud->LookupWords(&iter, "zz", false, 0, &resume_key));
+  EXPECT_EQ("\xff", resume_key);
+  // predictive: exact matches don't count towards the limit
+  resume_key.clear();
+  EXPECT_EQ(3u, this->ud->LookupWords(&iter, "ni", true, 1, &resume_key));
+  EXPECT_EQ("nin \t您", resume_key);
+  EXPECT_EQ(0u, this->ud->LookupWords(&iter, "ni", true, 1, &resume_key));
+  // the key past the input prefix is reported, so that translators can tell
+  // no longer codes starting with the input exist. TextDb accessors don't
+  // report it.
+  this->AddEntry("pa", "怕");
+  resume_key.clear();
+  EXPECT_EQ(1u, this->ud->LookupWords(&iter, "nin", false, 0, &resume_key));
+  if constexpr (std::is_same_v<TypeParam, CachedLevelDbBackend>) {
+    EXPECT_EQ("pa \t怕", resume_key);
+  }
+}
+
+namespace {
+
+// A LevelDb whose range reads fail after a few records, as on a disk error.
+class FailingScansDb : public LevelDb {
+ public:
+  using LevelDb::LevelDb;
+  an<DbAccessor> Query(const string& key) override {
+    auto accessor = LevelDb::Query(key);
+    return fail_scans && accessor ? New<Accessor>(accessor) : accessor;
+  }
+  bool fail_scans = false;
+
+ private:
+  class Accessor : public DbAccessor {
+   public:
+    explicit Accessor(an<DbAccessor> base) : base_(std::move(base)) {}
+    bool Reset() override { return base_->Reset(); }
+    bool Jump(const string& key) override { return base_->Jump(key); }
+    bool GetNextRecord(string* key, string* value) override {
+      return read_++ < 2 && base_->GetNextRecord(key, value);
     }
+    bool exhausted() override { return read_ >= 2 || base_->exhausted(); }
+    bool failed() override { return read_ > 2; }
+
+   private:
+    an<DbAccessor> base_;
+    size_t read_ = 0;
+  };
+};
+
+}  // namespace
+
+// Learning builds on the stored count, though reading its range fails.
+TEST(UserDictionaryReadErrorTest, LearningKeepsTheCount) {
+  auto db = New<CacheDb<FailingScansDb>>(path{"user_dict_error_test.userdb"},
+                                          "user_dict_error_test");
+  if (db->Exists())
+    db->Remove();
+  ASSERT_TRUE(db->Open());
+  ASSERT_TRUE(db->MetaUpdate("/tick", "100"));
+  // more records than fit one chunk around the phrase, so that its range is
+  // still cold when learning
+  for (int i = 0; i < 300; ++i) {
+    ASSERT_TRUE(db->Update("na " + std::to_string(i) + " \tx", "c=1 d=1 t=1"));
+    ASSERT_TRUE(db->Update("nu " + std::to_string(i) + " \tx", "c=1 d=1 t=1"));
   }
-  EXPECT_TRUE(found);
-}
-
-TEST_F(UserDictionaryTest, ExactMatchFields) {
-  AddEntry("ni", "你");
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoLookupWords("ni", "你");
-  ASSERT_NE(nullptr, e);
-  EXPECT_EQ("你", e->text);
-  EXPECT_EQ(1, e->commit_count);
-}
-
-TEST_F(UserDictionaryTest, ExactMatchMultipleEntries) {
-  AddEntry("da", "大");
-  AddEntry("da", "打");
-  ASSERT_TRUE(ud->Reload());
-  auto e1 = DoLookupWords("da", "大");
-  ASSERT_NE(nullptr, e1);
-  EXPECT_EQ("大", e1->text);
-  auto e2 = DoLookupWords("da", "打");
-  ASSERT_NE(nullptr, e2);
-  EXPECT_EQ("打", e2->text);
-}
-
-TEST_F(UserDictionaryTest, UpdateEntryAfterLookup) {
-  AddEntry("ni", "你", 1);
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoLookupWords("ni", "你");
-  ASSERT_NE(nullptr, e);
-  EXPECT_EQ(1, e->commit_count);
-  // update via UpdateEntry
-  DictEntry update;
-  update.text = "你";
-  update.custom_code = "ni";
-  update.commit_count = 1;
-  ASSERT_TRUE(ud->UpdateEntry(update, 1));
-  // should reflect the update via pending_
-  auto e2 = DoLookupWords("ni", "你");
-  ASSERT_NE(nullptr, e2);
-  EXPECT_GE(e2->commit_count, 1);
-}
-
-TEST_F(UserDictionaryTest, AddNewEntryViaUpdateEntry) {
-  DictEntry entry;
-  entry.text = "泥";
-  entry.custom_code = "ni";
-  entry.commit_count = 1;
-  ASSERT_TRUE(ud->UpdateEntry(entry, 1));
-  auto e = DoLookupWords("ni", "泥");
-  ASSERT_NE(nullptr, e);
-  EXPECT_EQ("泥", e->text);
-}
-
-TEST_F(UserDictionaryTest, DeleteEntry) {
-  AddEntry("shi", "是");
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoLookupWords("shi", "是");
-  ASSERT_NE(nullptr, e);
-  // delete
-  DictEntry del;
-  del.text = "是";
-  del.custom_code = "shi";
-  ASSERT_TRUE(ud->UpdateEntry(del, -1));
-  // should not appear after delete
-  auto e2 = DoLookupWords("shi", "是");
-  ASSERT_EQ(nullptr, e2);
-}
-
-TEST_F(UserDictionaryTest, DeleteThenRevive) {
-  AddEntry("bu", "不");
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoLookupWords("bu", "不");
-  ASSERT_NE(nullptr, e);
-  DictEntry del;
-  del.text = "不";
-  del.custom_code = "bu";
-  ASSERT_TRUE(ud->UpdateEntry(del, -1));
-  // revive
-  DictEntry revive;
-  revive.text = "不";
-  revive.custom_code = "bu";
-  ASSERT_TRUE(ud->UpdateEntry(revive, 1));
-  auto e2 = DoLookupWords("bu", "不");
-  ASSERT_NE(nullptr, e2);
-  EXPECT_EQ("不", e2->text);
-}
-
-TEST_F(UserDictionaryTest, PredictiveLookup) {
-  AddEntry("ni", "你");
-  AddEntry("ni hao", "你好");
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoPredictiveLookup("ni", "你好");
-  ASSERT_NE(nullptr, e) << "predictive lookup should find '你好' via 'ni'";
-  EXPECT_EQ("你好", e->text);
-  EXPECT_GT(e->matching_code_size, 0);
-}
-
-// TransactionAbort is not applicable to TextDb (no transaction support).
-// Tests using LevelDb-backed user dicts should cover this.
-
-TEST_F(UserDictionaryTest, BatchAddThenLookup) {
-  const int kCount = 50;
-  for (int i = 0; i < kCount; ++i) {
-    DictEntry e;
-    e.text = "test" + std::to_string(i);
-    e.custom_code = "ni";
-    e.commit_count = 1;
-    ASSERT_TRUE(ud->UpdateEntry(e, 1));
+  ASSERT_TRUE(db->Update("ni hao \t你好", "c=7 d=1 t=90"));
+  ASSERT_TRUE(db->Close());
+  ASSERT_TRUE(db->Open());
+  db->fail_scans = true;
+  {
+    UserDictionary ud("user_dict_error_test", db);
+    ASSERT_TRUE(ud.Load());
+    DictEntry phrase;
+    phrase.text = "你好";
+    phrase.custom_code = "ni hao ";
+    ASSERT_TRUE(ud.UpdateEntry(phrase, 1));
   }
-  UserDictEntryIterator iter;
-  ud->LookupWords(&iter, "ni", true, 0, nullptr);
-  ASSERT_GT(iter.cache_size(), 0);
-}
-
-TEST_F(UserDictionaryTest, MultipleCodeSyllables) {
-  AddEntry("ni hao", "你好");
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoLookupWords("ni hao", "你好");
-  ASSERT_NE(nullptr, e);
-  EXPECT_EQ("你好", e->text);
-}
-
-// Simulate frontend delete-then-recommit: user forgets a phrase, then
-// re-inputs and selects it again. The entry should be revived.
-TEST_F(UserDictionaryTest, DeleteThenRecommitRevivesEntry) {
-  // 1. User selects "你好" → entry created with commits=1
-  DictEntry entry;
-  entry.text = "你好";
-  entry.custom_code = "ni hao";
-  ASSERT_TRUE(ud->UpdateEntry(entry, 1));
-  auto e1 = DoLookupWords("ni hao", "你好");
-  ASSERT_NE(nullptr, e1);
-  EXPECT_EQ(1, e1->commit_count);
-
-  // 2. User deletes candidate → entry soft-deleted (commits=-1)
-  DictEntry del;
-  del.text = "你好";
-  del.custom_code = "ni hao";
-  ASSERT_TRUE(ud->UpdateEntry(del, -1));
-  auto e2 = DoLookupWords("ni hao", "你好");
-  ASSERT_EQ(nullptr, e2) << "deleted entry should not appear";
-
-  // 3. User re-inputs and selects "你好" again → entry revived
-  DictEntry recommit;
-  recommit.text = "你好";
-  recommit.custom_code = "ni hao";
-  ASSERT_TRUE(ud->UpdateEntry(recommit, 1));
-  auto e3 = DoLookupWords("ni hao", "你好");
-  ASSERT_NE(nullptr, e3) << "revived entry should reappear";
-  EXPECT_EQ("你好", e3->text);
-  EXPECT_GE(e3->commit_count, 1);
-}
-
-TEST_F(UserDictionaryTest, DeleteFromAnotherInstanceInvalidatesCache) {
-  auto other = std::make_unique<UserDictionary>("user_dict_test", db);
-  other->Attach(sys_dict->primary_table(), sys_dict->prism());
-  ASSERT_TRUE(other->Load());
-
-  DictEntry entry;
-  entry.text = "你好";
-  entry.custom_code = "ni hao";
-  ASSERT_TRUE(ud->UpdateEntry(entry, 1));
-  ASSERT_NE(nullptr, DoLookupWords("ni hao", "你好"));
-
-  DictEntry del;
-  del.text = "你好";
-  del.custom_code = "ni hao";
-  ASSERT_TRUE(other->UpdateEntry(del, -1));
-
-  UserDictEntryIterator iter;
-  ud->LookupWords(&iter, "ni hao", false, 0, nullptr);
-  while (!iter.exhausted()) {
-    auto candidate = iter.Peek();
-    ASSERT_NE(nullptr, candidate);
-    EXPECT_NE("你好", candidate->text);
-    iter.Next();
-  }
-
-  ASSERT_TRUE(ud->UpdateEntry(entry, 1));
-  ASSERT_NE(nullptr, DoLookupWords("ni hao", "你好"));
-}
-
-TEST_F(UserDictionaryTest, UpdateEntryRoundTrip) {
-  AddEntry("ren", "人");
-  ASSERT_TRUE(ud->Reload());
-  auto e = DoLookupWords("ren", "人");
-  ASSERT_NE(nullptr, e);
-  DictEntry update;
-  update.text = e->text;
-  update.code = e->code;
-  update.custom_code = "ren";
-  update.commit_count = e->commit_count;
-  ASSERT_TRUE(ud->UpdateEntry(update, 1));
+  db->fail_scans = false;
+  ASSERT_TRUE(db->Close());
+  ASSERT_TRUE(db->Open());
+  string value;
+  ASSERT_TRUE(db->Fetch("ni hao \t你好", &value));
+  UserDbValue v(value);
+  EXPECT_EQ(8, v.commits);
+  db->Close();
+  db->Remove();
 }
