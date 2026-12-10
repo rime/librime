@@ -24,8 +24,8 @@ jobs:
       - name: Install build dependencies
         run: ./action-install-linux.sh
 
-      - name: Lint
-        run: make lint
+      - name: Format Check
+        run: make clang-format-lint
 
   linux:
     needs: lint
