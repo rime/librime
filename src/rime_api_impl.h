@@ -22,6 +22,13 @@ using namespace rime;
 
 void rime_declare_module_dependencies();
 
+RIME_API Bool RIME_FLAVORED(RimeRegisterModule)(RimeModule* module) {
+  if (!module || !module->module_name)
+    return False;
+  ModuleManager::instance().Register(module->module_name, module);
+  return True;
+}
+
 RIME_DEPRECATED void RimeSetup(RimeTraits* traits) {
   rime_declare_module_dependencies();
 
@@ -1224,7 +1231,7 @@ RIME_API RIME_FLAVORED(RimeApi) * RIME_FLAVORED(rime_get_api)() {
     s_api.config_next = &RimeConfigNext;
     s_api.config_end = &RimeConfigEnd;
     s_api.simulate_key_sequence = &RimeSimulateKeySequence;
-    s_api.register_module = &RimeRegisterModule;
+    s_api.register_module = &RIME_FLAVORED(RimeRegisterModule);
     s_api.find_module = &RimeFindModule;
     s_api.run_task = &RimeRunTask;
     s_api.get_shared_data_dir = &RimeGetSharedDataDir;
