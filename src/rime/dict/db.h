@@ -7,9 +7,11 @@
 #ifndef RIME_DB_H_
 #define RIME_DB_H_
 
-#include <rime_api.h>
+#include <atomic>
+
 #include <rime/common.h>
 #include <rime/component.h>
+#include <rime_api.h>
 
 namespace rime {
 
@@ -23,6 +25,8 @@ class DbAccessor {
   virtual bool Jump(const string& key) = 0;
   virtual bool GetNextRecord(string* key, string* value) = 0;
   virtual bool exhausted() = 0;
+  // Whether reading stopped because of an error rather than at the end.
+  virtual bool failed() { return false; }
 
  protected:
   bool MatchesPrefix(const string& key);
@@ -60,16 +64,19 @@ class Db : public Class<Db, const string&> {
   const path& file_path() const { return file_path_; }
   bool loaded() const { return loaded_; }
   bool readonly() const { return readonly_; }
-  bool disabled() const { return disabled_; }
-  void disable() { disabled_ = true; }
-  void enable() { disabled_ = false; }
+  // A db is disabled while a recovery task works on it in another thread.
+  // Atomic, so that once a thread sees the db enabled again, it also sees
+  // everything the recovery task did to it.
+  bool disabled() const { return disabled_.load(std::memory_order_acquire); }
+  void disable() { disabled_.store(true, std::memory_order_release); }
+  void enable() { disabled_.store(false, std::memory_order_release); }
 
  protected:
   string name_;
   path file_path_;
   bool loaded_ = false;
   bool readonly_ = false;
-  bool disabled_ = false;
+  std::atomic<bool> disabled_{false};
 };
 
 class Transactional {
@@ -80,9 +87,12 @@ class Transactional {
   virtual bool AbortTransaction() { return false; }
   virtual bool CommitTransaction() { return false; }
   bool in_transaction() const { return in_transaction_; }
+  // Identifies the open transaction: changes whenever one begins.
+  size_t transaction_id() const { return transaction_id_; }
 
  protected:
   bool in_transaction_ = false;
+  size_t transaction_id_ = 0;
 };
 
 class Recoverable {

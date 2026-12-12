@@ -5,17 +5,17 @@
 // 2013-01-02 GONG Chen <chen.sst@gmail.com>
 //
 #include <rime/candidate.h>
-#include <rime/context.h>
 #include <rime/composition.h>
+#include <rime/context.h>
+#include <rime/dict/dictionary.h>
+#include <rime/dict/user_dictionary.h>
 #include <rime/engine.h>
+#include <rime/gear/memory.h>
+#include <rime/gear/translator_commons.h>
 #include <rime/key_event.h>
 #include <rime/language.h>
 #include <rime/schema.h>
 #include <rime/ticket.h>
-#include <rime/dict/dictionary.h>
-#include <rime/dict/user_dictionary.h>
-#include <rime/gear/memory.h>
-#include <rime/gear/translator_commons.h>
 
 namespace rime {
 
@@ -127,6 +127,10 @@ bool Memory::ProcessSegmentOnCommit(CommitEntry& commit_entry,
 
 void Memory::OnCommit(Context* ctx) {
   if (!user_dict_ || user_dict_->readonly())
+    return;
+  // set by the frontend for input fields that ask not to be learned from,
+  // e.g. password fields or private browsing windows.
+  if (ctx->get_option("private_mode"))
     return;
   StartSession();
   CommitEntry commit_entry(this);

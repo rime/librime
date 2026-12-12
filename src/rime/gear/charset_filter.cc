@@ -5,12 +5,14 @@
 // 2014-03-31 Chongyu Zhu <i@lembacon.com>
 //
 #include <cstdint>  // for uint32_t
+
 #include <utf8.h>
+
 #include <rime/candidate.h>
 #include <rime/common.h>
 #include <rime/context.h>
-#include <rime/engine.h>
 #include <rime/dict/vocabulary.h>
+#include <rime/engine.h>
 #include <rime/gear/charset_filter.h>
 
 namespace rime {

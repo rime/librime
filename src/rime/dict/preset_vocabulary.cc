@@ -5,10 +5,11 @@
 // 2011-11-27 GONG Chen <chen.sst@gmail.com>
 //
 #include <utf8.h>
-#include <rime/resource.h>
-#include <rime/service.h>
+
 #include <rime/dict/preset_vocabulary.h>
 #include <rime/dict/text_db.h>
+#include <rime/resource.h>
+#include <rime/service.h>
 
 #include <memory>
 
@@ -28,14 +29,17 @@ VocabularyDb::VocabularyDb(const path& file_path, const string& db_name)
              kVocabularyResourceType.name,
              VocabularyDb::format) {}
 
-static bool rime_vocabulary_entry_parser(const Tsv& row,
+static bool rime_vocabulary_entry_parser(const TsvView& row,
                                          string* key,
                                          string* value) {
   if (row.empty() || row[0].empty()) {
     return false;
   }
-  *key = row[0];
-  *value = row.size() > 1 ? row[1] : "0";
+  key->assign(row[0]);
+  if (row.size() > 1)
+    value->assign(row[1]);
+  else
+    value->assign("0");
   return true;
 }
 

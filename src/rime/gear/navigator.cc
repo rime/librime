@@ -5,16 +5,18 @@
 // 2011-11-20 GONG Chen <chen.sst@gmail.com>
 //
 #include <algorithm>
+
 #include <boost/range/adaptor/reversed.hpp>
+
 #include <rime/common.h>
 #include <rime/composition.h>
 #include <rime/context.h>
 #include <rime/engine.h>
+#include <rime/gear/navigator.h>
+#include <rime/gear/translator_commons.h>
 #include <rime/key_event.h>
 #include <rime/key_table.h>
 #include <rime/schema.h>
-#include <rime/gear/navigator.h>
-#include <rime/gear/translator_commons.h>
 
 namespace rime {
 

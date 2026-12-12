@@ -6,17 +6,18 @@
 // 2011-11-21 GONG Chen <chen.sst@gmail.com>
 //
 #include <utf8.h>
+
 #include <rime/commit_history.h>
 #include <rime/common.h>
 #include <rime/composition.h>
 #include <rime/context.h>
 #include <rime/engine.h>
+#include <rime/gear/punctuator.h>
 #include <rime/key_event.h>
 #include <rime/key_table.h>
 #include <rime/menu.h>
 #include <rime/schema.h>
 #include <rime/translation.h>
-#include <rime/gear/punctuator.h>
 
 namespace rime {
 
@@ -48,7 +49,7 @@ void PunctConfig::LoadConfig(Engine* engine, bool load_symbols) {
   }
 }
 
-an<ConfigItem> PunctConfig::GetPunctDefinition(const string key) {
+an<ConfigItem> PunctConfig::GetPunctDefinition(const string& key) {
   an<ConfigItem> result = mapping_ ? mapping_->Get(key) : nullptr;
   return result ? result : symbols_ ? symbols_->Get(key) : nullptr;
 }

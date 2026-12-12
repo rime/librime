@@ -22,6 +22,13 @@ using namespace rime;
 
 void rime_declare_module_dependencies();
 
+RIME_API Bool RIME_FLAVORED(RimeRegisterModule)(RimeModule* module) {
+  if (!module || !module->module_name)
+    return False;
+  ModuleManager::instance().Register(module->module_name, module);
+  return True;
+}
+
 RIME_DEPRECATED void RimeSetup(RimeTraits* traits) {
   rime_declare_module_dependencies();
 
@@ -264,14 +271,11 @@ RIME_DEPRECATED Bool RimeGetContext(RimeSessionId session_id,
           context->menu.select_keys = new char[select_keys.length() + 1];
           std::strcpy(context->menu.select_keys, select_keys.c_str());
         }
-        Config* config = schema->config();
-        an<ConfigList> select_labels =
-            config->GetList("menu/alternative_select_labels");
-        if (select_labels && (size_t)page_size <= select_labels->size()) {
+        const vector<string>& select_labels = schema->select_labels();
+        if ((size_t)page_size <= select_labels.size()) {
           context->select_labels = new char*[page_size];
           for (size_t i = 0; i < (size_t)page_size; ++i) {
-            an<ConfigValue> value = select_labels->GetValueAt(i);
-            string label = value->str();
+            const string& label = select_labels[i];
             context->select_labels[i] = new char[label.length() + 1];
             std::strcpy(context->select_labels[i], label.c_str());
           }
@@ -1227,7 +1231,7 @@ RIME_API RIME_FLAVORED(RimeApi) * RIME_FLAVORED(rime_get_api)() {
     s_api.config_next = &RimeConfigNext;
     s_api.config_end = &RimeConfigEnd;
     s_api.simulate_key_sequence = &RimeSimulateKeySequence;
-    s_api.register_module = &RimeRegisterModule;
+    s_api.register_module = &RIME_FLAVORED(RimeRegisterModule);
     s_api.find_module = &RimeFindModule;
     s_api.run_task = &RimeRunTask;
     s_api.get_shared_data_dir = &RimeGetSharedDataDir;
@@ -1279,6 +1283,7 @@ RIME_API RIME_FLAVORED(RimeApi) * RIME_FLAVORED(rime_get_api)() {
     s_api.change_page = &RimeChangePage;
     s_api.get_candidate_preview = &RimeGetCandidatePreview;
     s_api.free_candidate_preview = &RimeFreeCandidatePreview;
+    s_api.set_log_handler = &RimeSetLogHandler;
   }
   return &s_api;
 }

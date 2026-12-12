@@ -9,6 +9,7 @@
 
 #include <cstring>
 #include <sstream>
+
 #include <rime/common.h>
 #include <rime/module.h>
 #include <rime/setup.h>
@@ -59,13 +60,6 @@ void rime_declare_module_dependencies() {
 #undef RIME_SEQ_FOR_EACH
 #undef RIME_EXTRA_MODULES
 #endif
-
-RIME_API Bool RimeRegisterModule(RimeModule* module) {
-  if (!module || !module->module_name)
-    return False;
-  ModuleManager::instance().Register(module->module_name, module);
-  return True;
-}
 
 RIME_API RimeModule* RimeFindModule(const char* module_name) {
   return ModuleManager::instance().Find(module_name);

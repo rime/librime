@@ -8,12 +8,17 @@
 #define RIME_TSV_H_
 
 #include <rime/common.h>
+#include <string_view>
 
 namespace rime {
 
 using Tsv = vector<string>;
+// A parsed row of views into the line buffer that the reader is currently
+// holding; parsers must copy anything they keep.
+using TsvView = vector<std::string_view>;
 
-using TsvParser = function<bool(const Tsv& row, string* key, string* value)>;
+using TsvParser =
+    function<bool(const TsvView& row, string* key, string* value)>;
 
 using TsvFormatter =
     function<bool(const string& key, const string& value, Tsv* row)>;

@@ -6,8 +6,9 @@
 #define RIME_OPENCC_H_
 
 #include <memory>
-#include <rime_api.h>
+
 #include <rime/common.h>
+#include <rime_api.h>
 
 namespace opencc {
 class Converter;

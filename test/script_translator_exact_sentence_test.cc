@@ -3,12 +3,12 @@
 // Distributed under the BSD License
 //
 
-#include <algorithm>
 #include <gtest/gtest.h>
-#include <rime_api.h>
 #include <rime/gear/grammar.h>
 #include <rime/gear/poet.h>
 #include <rime/setup.h>
+#include <rime_api.h>
+#include <algorithm>
 
 #if !defined(_WIN32) || !defined(RIME_IMPORTS)
 namespace rime {
@@ -16,6 +16,7 @@ namespace {
 
 bool model_loaded;
 hash_set<string> model_keys;
+hash_map<string, double> model_scores;
 size_t exact_queries;
 
 class TestGrammar : public GrammarWithMatch {
@@ -31,6 +32,9 @@ class TestGrammar : public GrammarWithMatch {
     return Query(context, word, is_rear);
   }
   double Query(const string& context, const string& word, bool) override {
+    if (auto score = model_scores.find(context + word);
+        model_loaded && score != model_scores.end())
+      return score->second;
     if (context == "逻辑" && word == "复用")
       return 10.0;
     if (context == "逻辑" && word == "服用")
@@ -65,6 +69,7 @@ class ExactSentenceTest : public testing::Test {
     grammar_registered_ = true;
     model_loaded = true;
     model_keys.clear();
+    model_scores.clear();
     exact_queries = 0;
     session_ = api_->create_session();
     ASSERT_NE(0, session_);
@@ -119,6 +124,46 @@ TEST_F(ExactSentenceTest, KeepsFirstAndRequiresTheWholeKey) {
   model_loaded = false;
   Prepare("kuiqianlewo");
   EXPECT_EQ((vector<string>{"亏欠了我", "亏钱了我"}), Page(0));
+}
+
+TEST_F(ExactSentenceTest, ScoresTheNextDictionaryWordBeforePruning) {
+  model_keys = {"亏欠了我", "亏钱了我"};
+  model_scores = {{"亏欠了我", -4.0}, {"亏钱了我", -2.0}};
+  Poet poet(nullptr, nullptr);
+  for (int split : {2, 3}) {
+    SCOPED_TRACE(split);
+    WordGraph graph;
+    const auto add = [&](int start, int end, const string& text,
+                         double weight) {
+      auto word = New<DictEntry>();
+      word->text = text;
+      word->weight = weight;
+      graph[start][end].push_back(word);
+    };
+    const string suffix = split == 2 ? "" : "了";
+    // With two requested sentences the six heavier prefixes fill the beam
+    // before the model can score the last connection.
+    for (const string text : {"亏欠", "窥倩", "盔钳", "亏前", "窥潜", "盔签"})
+      add(0, split, text + suffix, 0.0);
+    add(0, split, "亏钱" + suffix, -1.0);
+    add(split, 4, split == 2 ? "了我" : "我", 0.0);
+
+    const auto sentences = poet.MakeSentences(graph, 4, "", 2, 0.0, true);
+    ASSERT_EQ(2u, sentences.size());
+    EXPECT_EQ("亏欠了我", sentences[0]->text());
+    EXPECT_EQ("亏钱了我", sentences[1]->text());
+    EXPECT_GT(sentences[1]->weight(), sentences[0]->weight());
+    const auto& words = sentences[1]->components();
+    ASSERT_EQ(2u, words.size());
+    EXPECT_EQ("亏钱" + suffix, words[0].text);
+    EXPECT_EQ(split == 2 ? "了我" : "我", words[1].text);
+
+    graph[0][split].pop_back();
+    const auto without_word = poet.MakeSentences(graph, 4, "", 2, 0.0, true);
+    ASSERT_EQ(1u, without_word.size());
+    EXPECT_EQ("亏欠了我", without_word[0]->text());
+    EXPECT_TRUE(model_keys.contains("亏钱了我"));
+  }
 }
 
 TEST_F(ExactSentenceTest, RetainsThreeIndependentlyScoredModelPaths) {

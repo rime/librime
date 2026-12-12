@@ -3,9 +3,11 @@
 // Distributed under the BSD License
 //
 #include <cmath>
+
 #include <gtest/gtest.h>
-#include <rime/common.h>
+
 #include <rime/algo/calculus.h>
+#include <rime/common.h>
 
 // Combo Pinyin 3.0 key order
 static const char* kComboPinyinKeyOrder = "SCZHLFGDBKTPIUÜANREO";

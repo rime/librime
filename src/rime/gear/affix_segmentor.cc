@@ -5,10 +5,11 @@
 // 2013-10-30 GONG Chen <chen.sst@gmail.com>
 //
 #include <boost/algorithm/string.hpp>
+
 #include <rime/common.h>
+#include <rime/gear/affix_segmentor.h>
 #include <rime/schema.h>
 #include <rime/segmentation.h>
-#include <rime/gear/affix_segmentor.h>
 
 namespace rime {
 

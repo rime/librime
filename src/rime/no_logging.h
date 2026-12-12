@@ -1,6 +1,8 @@
 #ifndef RIME_NO_LOGGING_H_
 #define RIME_NO_LOGGING_H_
 
+#include "log_sink.h"
+
 namespace rime {
 
 class VoidLogger {

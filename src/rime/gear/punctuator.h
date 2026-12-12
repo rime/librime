@@ -10,10 +10,10 @@
 #include <rime/common.h>
 #include <rime/component.h>
 #include <rime/config.h>
+#include <rime/gear/shape.h>
 #include <rime/processor.h>
 #include <rime/segmentor.h>
 #include <rime/translator.h>
-#include <rime/gear/shape.h>
 
 namespace rime {
 
@@ -22,7 +22,7 @@ class Engine;
 class PunctConfig {
  public:
   void LoadConfig(Engine* engine, bool load_symbols = false);
-  an<ConfigItem> GetPunctDefinition(string key);
+  an<ConfigItem> GetPunctDefinition(const string& key);
 
   bool has_digit_separators() const { return !digit_separators_.empty(); }
   bool is_digit_separator(char ch) const {

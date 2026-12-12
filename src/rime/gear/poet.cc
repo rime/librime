@@ -8,7 +8,9 @@
 //
 #include <algorithm>
 #include <functional>
+
 #include <utf8.h>
+
 #include <rime/candidate.h>
 #include <rime/config.h>
 #include <rime/dict/vocabulary.h>
@@ -360,75 +362,127 @@ deque<an<Sentence>> Poet::MakeSentences(
   map<int, State> states;
   states[0].push_back(Line::kEmpty);
   State supported;
-  auto can_retain = [beam_width](const State& state, double weight) {
-    return state.size() < beam_width || weight > state.back().weight;
+  // Give nearby cut prefixes one more word from the graph. Their
+  // model-scored continuations supply alternatives to the ordinary result.
+  struct Alternatives {
+    State pending;
+    State scored;
   };
-  auto retain = [&](State& state, const Line& line) {
-    if (!can_retain(state, line.weight))
-      return;
+  enum class Path { kOrdinary, kPending, kScored };
+  map<int, Alternatives> alternatives;
+  const Alternatives empty;
+  const auto can_retain = [](const State& state, double weight, size_t limit) {
+    return state.size() < limit || weight > state.back().weight;
+  };
+  const auto retain = [&](State& state, const Line& line, size_t limit) {
+    if (!can_retain(state, line.weight, limit))
+      return line;
+    Line discarded = Line::kEmpty;
     auto dup = std::find_if(state.begin(), state.end(), [&](const Line& other) {
       return other.text_hash == line.text_hash &&
              (!model || other.text() == line.text());
     });
     if (dup != state.end()) {
       if (line.weight <= dup->weight)
-        return;
+        return line;
+      discarded = *dup;
       state.erase(dup);
     }
     auto it = std::find_if(state.begin(), state.end(), [&](const Line& other) {
       return other.weight < line.weight;
     });
     state.insert(it, line);
-    if (state.size() > beam_width)
+    if (state.size() > limit) {
+      discarded = state.back();
       state.pop_back();
+    }
+    return discarded;
   };
   for (const auto& sv : graph) {
-    size_t start_pos = sv.first;
-    if (states.find(start_pos) == states.end())
+    const size_t start_pos = sv.first;
+    auto source = states.find(start_pos);
+    if (source == states.end())
       continue;
-
-    const auto& source_state = states[start_pos];
+    auto alternate = alternatives.find(start_pos);
+    const auto& extra =
+        alternate == alternatives.end() ? empty : alternate->second;
     for (const auto& ev : sv.second) {
-      size_t end_pos = ev.first;
-      if (start_pos == 0 && end_pos == total_length)
+      const size_t end_pos = ev.first;
+      if (end_pos <= start_pos || (start_pos == 0 && end_pos == total_length))
         continue;
       const DictEntryList& entries = ev.second;
-      bool is_rear = end_pos == total_length;
+      const bool is_rear = end_pos == total_length;
+      const bool check_match = model && is_rear;
       auto& target_state = states[end_pos];
 
-      for (const auto& source_line : source_state) {
+      const auto extend = [&](const Line& source_line, Path path) {
+        const bool ordinary = path == Path::kOrdinary;
+        const bool defer = ordinary && model && max_sentences > 1 && !is_rear;
+        const bool try_next_word = path == Path::kPending;
         const string& context =
             source_line.empty() ? preceding_text : source_line.context();
-        const bool check_match = model && is_rear;
         const string prefix = check_match ? source_line.text() : string();
         for (const auto& entry : entries) {
           bool matched = false;
           const double step =
-              check_match
-                  ? entry->weight + model->QueryWithMatch(context, entry->text,
-                                                          is_rear, prefix,
-                                                          matched)
+              check_match || try_next_word
+                  ? entry->weight + model->QueryWithMatch(
+                                        context, entry->text, is_rear,
+                                        check_match ? prefix : context, matched)
                   : Grammar::Evaluate(context, entry->text, entry->weight,
                                       is_rear, grammar_.get());
+          if (try_next_word && !matched) {
+            // Whole-word supplements always require the complete candidate
+            // key. For other paths, the next edge can have local support.
+            if (check_match && !keep_first)
+              continue;
+            bool local = false;
+            if (check_match && context != prefix)
+              model->QueryWithMatch(context, entry->text, is_rear, context,
+                                    local);
+            const auto& last_word = source_line.entry->text;
+            if (!local && last_word != context && last_word != prefix)
+              model->QueryWithMatch(context, entry->text, is_rear, last_word,
+                                    local);
+            if (!local)
+              continue;
+          }
           const double weight = source_line.weight + step;
-          // Keep the ordinary and model-supported final beams independent.
-          const bool ordinary =
-              (!check_match || keep_first) && can_retain(target_state, weight);
+          const bool retain_ordinary =
+              ordinary && (!check_match || keep_first) &&
+              can_retain(target_state, weight, beam_width);
+          const bool retain_alternative =
+              !ordinary && (!check_match || keep_first) &&
+              can_retain(alternatives[end_pos].scored, weight, max_sentences);
           const bool exact = check_match && matched &&
                              !excluded.contains(prefix + entry->text) &&
-                             can_retain(supported, weight);
-          if (!ordinary && !exact)
+                             can_retain(supported, weight, beam_width);
+          if (!retain_ordinary && !exact && !defer && !retain_alternative)
             continue;
           size_t new_hash = source_line.text_hash;
           for (char ch : entry->text)
             new_hash = new_hash * 31 + ch;
-          Line new_line{&source_line, entry.get(), end_pos, weight, new_hash};
-          if (ordinary)
-            retain(target_state, new_line);
+          const Line new_line{&source_line, entry.get(), end_pos, weight,
+                              new_hash};
+          if (ordinary) {
+            const Line discarded =
+                retain_ordinary ? retain(target_state, new_line, beam_width)
+                                : new_line;
+            if (defer && !discarded.empty())
+              retain(alternatives[end_pos].pending, discarded, max_sentences);
+          } else if (retain_alternative) {
+            retain(alternatives[end_pos].scored, new_line, max_sentences);
+          }
           if (exact)
-            retain(supported, new_line);
+            retain(supported, new_line, beam_width);
         }
-      }
+      };
+      for (const auto& line : source->second)
+        extend(line, Path::kOrdinary);
+      for (const auto& line : extra.pending)
+        extend(line, Path::kPending);
+      for (const auto& line : extra.scored)
+        extend(line, Path::kScored);
     }
   }
 
@@ -449,14 +503,20 @@ deque<an<Sentence>> Poet::MakeSentences(
       results.push_back(make_sentence(first));
       const string primary = first.text();
       const size_t span = std::max(2, collocation_span_);
-      for (const auto& line : found->second) {
-        if (!can_retain(supported, line.weight))
-          break;
-        const string text = line.text();
-        if (text != primary && !excluded.contains(text) &&
-            HasChangedWindow(primary, text, *model, span))
-          retain(supported, line);
-      }
+      const auto retain_local_matches = [&](const State& lines) {
+        for (const auto& line : lines) {
+          if (!can_retain(supported, line.weight, beam_width))
+            break;
+          const string text = line.text();
+          if (text != primary && !excluded.contains(text) &&
+              HasChangedWindow(primary, text, *model, span))
+            retain(supported, line, beam_width);
+        }
+      };
+      retain_local_matches(found->second);
+      if (auto alternate = alternatives.find(total_length);
+          alternate != alternatives.end())
+        retain_local_matches(alternate->second.scored);
     }
     for (const auto& line : supported) {
       if (results.size() >= limit)

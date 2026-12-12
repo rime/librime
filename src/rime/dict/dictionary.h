@@ -7,12 +7,13 @@
 #ifndef RIME_DICTIONARY_H_
 #define RIME_DICTIONARY_H_
 
-#include <rime_api.h>
 #include <rime/common.h>
 #include <rime/component.h>
 #include <rime/dict/prism.h>
 #include <rime/dict/table.h>
 #include <rime/dict/vocabulary.h>
+#include <rime_api.h>
+#include <string_view>
 
 namespace rime {
 
@@ -80,8 +81,10 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
   // if predictive is true, do an expand search with limit,
   // otherwise do an exact match.
   // return num of matching keys.
+  // str_code is only read during the call, so callers may pass a view into
+  // their own buffer (for example a prefix of the current input).
   RIME_DLL size_t LookupWords(DictEntryIterator* result,
-                              const string& str_code,
+                              std::string_view str_code,
                               bool predictive,
                               size_t limit = 0,
                               const hash_set<string>* blacklist = nullptr);

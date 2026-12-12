@@ -9,8 +9,9 @@
 #define RIME_VOCABULARY_H_
 
 #include <stdint.h>
-#include <rime_api.h>
+
 #include <rime/common.h>
+#include <rime_api.h>
 
 namespace rime {
 
@@ -108,7 +109,8 @@ class Vocabulary : public map<int, VocabularyPage> {
 };
 
 // word -> { code, ... }
-using ReverseLookupTable = hash_map<string, set<string>>;
+using ReverseLookupTable =
+    hash_map<string, set<string>, StringHash, std::equal_to<>>;
 
 }  // namespace rime
 
