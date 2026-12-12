@@ -6,12 +6,14 @@
 #define RIME_CACHE_DB_H_
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
 
 #include <boost/intrusive/list.hpp>
 
+#include <rime/algo/cooldown.h>
 #include <rime/common.h>
 #include <rime/dict/db.h>
 
@@ -23,21 +25,32 @@ namespace rime {
 // - Accessors read from memory. Key ranges are loaded from BaseDb in chunks
 //   the first time an accessor reaches them. Fetch() reads a loaded chunk, or
 //   else BaseDb, without loading anything.
+//
 // - Every write goes to BaseDb first. The cache follows only a write that
 //   succeeded, so a failed write never makes it disagree with BaseDb.
+//
 // - Writes made in a transaction are visible to reads right away, unlike
 //   with LevelDb, so that a transaction can build on its own writes. If the
 //   transaction is aborted or its commit fails, the cache goes back to
 //   BaseDb's committed records.
+//
 // - Open(), Close() and Restore() clear the cache.
+//
 // - Unlike LevelDb's accessors, which read a snapshot of the db taken when
 //   they are created, ours read the live cache. They see writes made while
 //   they are in use: records erased ahead of them are skipped, and records
 //   inserted ahead of them are visited. Avoid writing to the db while
 //   iterating over it.
+//
 // - An accessor keeps working after writes and after Close()/Open(): it
 //   carries on from the first record at or after its current key. Like
 //   BaseDb's accessors, it must not outlive the db.
+//
+// - After a range can't be read, no other is read from BaseDb until a
+//   delay has passed. This is because Seek can have high overheads
+//   and CacheDb can Seek many times. Meanwhile accessors outside the
+//   loaded ranges report failure.  Open(), Close() and Restore() end
+//   the delay.
 //
 // Not thread-safe; like the underlying Db, an instance is used from one thread
 // at a time.
@@ -48,6 +61,8 @@ class CacheDb : public BaseDb {
   // The budget of a new db. A fully loaded user db with ~130k records takes
   // ~8MB; typing touches a small fraction of it.
   static constexpr size_t kDefaultBudget = 4u << 20;
+  // How long to wait after a failed load before trying to load again.
+  static constexpr std::chrono::milliseconds kDefaultRetryDelay{1000};
 
   using BaseDb::BaseDb;
   ~CacheDb() override { ClearCache(); }
@@ -71,6 +86,7 @@ class CacheDb : public BaseDb {
   bool Restore(const path& snapshot_file) override {
     bool ok = BaseDb::Restore(snapshot_file);
     ClearCache();
+    load_cooldown_.Cancel();
     return ok;
   }
 
@@ -138,6 +154,10 @@ class CacheDb : public BaseDb {
   void set_budget(size_t bytes) {
     budget_ = bytes;
     EvictUntilFits();
+  }
+
+  void set_retry_delay(std::chrono::milliseconds delay) {
+    load_cooldown_.set_duration(delay);
   }
 
   // Introspection, for tests and diagnostics.
@@ -472,7 +492,8 @@ class CacheDb : public BaseDb {
     return (*it)->Contains(key) ? it->get() : nullptr;
   }
 
-  // Loads the readable range from key on, or returns nullptr on initial error.
+  // Loads the readable range from key on, or returns nullptr on initial error,
+  // or while waiting to retry after one.
   //
   // The chunk ends where the next loaded chunk begins, so ranges never
   // overlap, or before the first record that doesn't fit, so it holds at most
@@ -482,6 +503,8 @@ class CacheDb : public BaseDb {
   // scan: the chunk is reached by an accessor moving past a chunk boundary,
   // rather than by a seek.
   Chunk* Load(std::string_view key, bool scan) {
+    if (load_cooldown_.active())
+      return nullptr;
     auto accessor = this->loaded() ? BaseDb::Query("") : nullptr;
     if (!accessor)
       return nullptr;
@@ -503,8 +526,11 @@ class CacheDb : public BaseDb {
       chunk->Append(k, v);
     }
     if (accessor->failed()) {
-      if (chunk->entries.empty())
+      if (chunk->entries.empty()) {
+        load_cooldown_.Start();
+        LOG(ERROR) << "error reading db '" << this->name() << "'";
         return nullptr;
+      }
       // The next byte string after the last good key starts the unread range.
       chunk->hi = string(chunk->key(chunk->entries.size() - 1)) + '\0';
     }
@@ -652,10 +678,12 @@ class CacheDb : public BaseDb {
         [chunk](const the<Chunk>& c) { return c.get() == chunk; }));
   }
 
-  // Drops all chunks and the open transaction's writes.
+  // Drops all chunks and the open transaction's writes, and allows loading at
+  // once.
   void Reset() {
     ClearCache();
     pending_.clear();
+    load_cooldown_.Cancel();
   }
 
   // Drops all chunks, but keeps the open transaction's writes, to apply to
@@ -682,6 +710,7 @@ class CacheDb : public BaseDb {
   size_t budget_ = kDefaultBudget;
   size_t chunk_loads_ = 0;
   size_t generation_ = 0;  // incremented whenever all chunks are dropped
+  Cooldown load_cooldown_{kDefaultRetryDelay};  // since a failed load
 };
 
 }  // namespace rime
