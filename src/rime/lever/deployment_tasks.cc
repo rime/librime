@@ -8,6 +8,7 @@
 #include <rime/build_config.h>
 
 #include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <memory>
 
@@ -21,6 +22,7 @@
 #include <rime/common.h>
 #include <rime/lever/compile_unit.h>
 #include <rime/lever/deployment_tasks.h>
+#include <rime/lever/schema_deployment.h>
 #include <rime/lever/user_dict_manager.h>
 #include <rime/resource.h>
 #include <rime/schema.h>
@@ -32,6 +34,117 @@ namespace fs = std::filesystem;
 namespace rime {
 
 static bool MaybeCreateDirectory(path dir);
+
+namespace {
+
+constexpr char kSchemaDeploymentPrefix[] = "schema_deployment/";
+
+template <class F>
+bool CallPlugin(const string& name, const char* phase, F call) {
+  try {
+    if (call())
+      return true;
+    LOG(ERROR) << name << " failed during " << phase;
+  } catch (const std::exception& ex) {
+    LOG(ERROR) << name << " threw during " << phase << ": " << ex.what();
+  } catch (...) {
+    LOG(ERROR) << name << " threw during " << phase;
+  }
+  return false;
+}
+
+class SchemaDeploymentBatch {
+ public:
+  explicit SchemaDeploymentBatch(Deployer* deployer) : deployer_(deployer) {
+    for (const auto& name :
+         Registry::instance().FindNamesWithPrefix(kSchemaDeploymentPrefix)) {
+      auto* factory = SchemaDeploymentPlugin::Require(name);
+      if (!factory)
+        continue;
+      if (!CallPlugin(name, "initialization", [&] {
+            the<SchemaDeploymentPlugin> plugin(factory->Create(deployer));
+            if (!plugin)
+              return false;
+            plugins_.emplace_back(name, std::move(plugin));
+            return true;
+          }))
+        initialized_ = false;
+    }
+  }
+
+  ~SchemaDeploymentBatch() {
+    const bool success = success_ && std::uncaught_exceptions() == 0;
+    ForEach("finish", [&](SchemaDeploymentPlugin& plugin) {
+      plugin.Finish(built_schemas_, success);
+      return true;
+    });
+  }
+
+  bool UpdateSchemaConfig(const string& schema_id) {
+    ConfigFileUpdate update(schema_id + ".schema.yaml", "schema/version");
+    if (!has_plugins())
+      return update.Run(deployer_);
+    return update.Run(deployer_, true, [&](const path& source) {
+      return ForEach("schema preparation", [&](SchemaDeploymentPlugin& plugin) {
+        return plugin.PrepareSchema(schema_id, source);
+      });
+    });
+  }
+
+  set<string>* built_schemas() {
+    return plugins_.empty() ? nullptr : &built_schemas_;
+  }
+
+  bool has_plugins() const { return !plugins_.empty() || !initialized_; }
+
+  void SchemaBuilt(const string& schema_id) {
+    if (!plugins_.empty())
+      built_schemas_.insert(schema_id);
+  }
+
+  bool Complete(bool schemas_ok) {
+    if (!schemas_ok || !initialized_)
+      return false;
+    if (!plugins_.empty()) {
+      CompileGraph graph;
+      if (!ForEach("compile planning", [&](SchemaDeploymentPlugin& plugin) {
+            return plugin.AddCompileUnits(built_schemas_, &graph);
+          }))
+        return false;
+      if (graph.size() && !MaybeCreateDirectory(deployer_->staging_dir))
+        return false;
+      const auto result = CompileScheduler().Run(graph);
+      if (!result || result->failure)
+        return false;
+    }
+    success_ = true;
+    return true;
+  }
+
+ private:
+  template <class F>
+  bool ForEach(const char* phase, F call) {
+    bool ok = true;
+    for (auto& [name, plugin] : plugins_) {
+      if (!CallPlugin(name, phase, [&] { return call(*plugin); }))
+        ok = false;
+    }
+    return ok;
+  }
+
+  Deployer* deployer_;
+  vector<pair<string, the<SchemaDeploymentPlugin>>> plugins_;
+  set<string> built_schemas_;
+  bool initialized_ = true;
+  bool success_ = false;
+};
+
+}  // namespace
+
+void SchemaDeploymentPlugin::Register(const string& name,
+                                      Component* component) {
+  Registry::instance().Register(kSchemaDeploymentPrefix + name, component);
+}
 
 DetectModifications::DetectModifications(TaskInitializer arg) {
   try {
@@ -170,16 +283,16 @@ bool InstallationUpdate::Run(Deployer* deployer) {
 }
 
 bool WorkspaceUpdate::Run(Deployer* deployer) {
+  SchemaDeploymentBatch batch(deployer);
   LOG(INFO) << "updating workspace.";
   {
-    the<DeploymentTask> t;
-    t = std::make_unique<ConfigFileUpdate>("default.yaml", "config_version");
-    t->Run(deployer);
-    // Deprecated: symbols.yaml is only used as source file
-    // t.reset(new ConfigFileUpdate("symbols.yaml", "config_version"));
-    // t->Run(deployer);
-    t = std::make_unique<SymlinkingPrebuiltDictionaries>();
-    t->Run(deployer);
+    ConfigFileUpdate defaults("default.yaml", "config_version");
+    // A plugin must not build against a stale schema list after a bad edit.
+    // Otherwise preserve the workspace's best-effort default config update.
+    const bool defaults_ok = defaults.Run(deployer, batch.has_plugins());
+    if (!defaults_ok && batch.has_plugins())
+      return false;
+    SymlinkingPrebuiltDictionaries().Run(deployer);
   }
 
   the<Config> config(Config::Require("config")->Create("default"));
@@ -222,9 +335,7 @@ bool WorkspaceUpdate::Run(Deployer* deployer) {
       }
       return;
     }
-    the<DeploymentTask> config_file_update(
-        new ConfigFileUpdate(schema_id + ".schema.yaml", "schema/version"));
-    if (!config_file_update->Run(deployer)) {
+    if (!batch.UpdateSchemaConfig(schema_id)) {
       ++failure;
       return;
     }
@@ -237,6 +348,7 @@ bool WorkspaceUpdate::Run(Deployer* deployer) {
     switch (CreateDictionaryCompileUnit(schema_id, std::move(schema_config),
                                         false, &unit)) {
       case CompileUnitResult::kTrivial:
+        batch.SchemaBuilt(schema_id);
         ++success;  // not requiring a dictionary
         return;
       case CompileUnitResult::kError:
@@ -286,7 +398,7 @@ bool WorkspaceUpdate::Run(Deployer* deployer) {
     return false;
   }
   CompileScheduler scheduler;
-  auto compile_result = scheduler.Run(graph);
+  auto compile_result = scheduler.Run(graph, batch.built_schemas());
   if (!compile_result) {
     LOG(ERROR) << "error in compile graph.";
     return false;
@@ -296,11 +408,15 @@ bool WorkspaceUpdate::Run(Deployer* deployer) {
   LOG(INFO) << "finished updating schemas: " << success << " success, "
             << failure << " failure.";
 
+  const bool ok = batch.Complete(failure == 0);
+  // Leave the previous build time in place if plugin work needs to be retried.
+  if (!ok && batch.has_plugins())
+    return false;
   the<Config> user_config(Config::Require("user_config")->Create("user"));
   // TODO: store as 64-bit number to avoid the year 2038 problem
   user_config->SetInt("var/last_build_time", (int)time(nullptr));
 
-  return failure == 0;
+  return ok;
 }
 
 SchemaUpdate::SchemaUpdate(TaskInitializer arg) : verbose_(false) {
@@ -373,23 +489,24 @@ static bool TrashDeprecatedUserCopy(const path& shared_copy,
   return false;
 }
 
-bool SchemaUpdate::Run(Deployer* deployer) {
-  if (!fs::exists(source_path_)) {
-    LOG(ERROR) << "Error updating schema: nonexistent file '" << source_path_
+static bool UpdateSchema(Deployer* deployer,
+                         const path& source_path,
+                         bool verbose,
+                         SchemaDeploymentBatch& batch) {
+  if (!fs::exists(source_path)) {
+    LOG(ERROR) << "Error updating schema: nonexistent file '" << source_path
                << "'.";
     return false;
   }
   string schema_id;
   the<Config> config = std::make_unique<Config>();
-  if (!config->LoadFromFile(source_path_) ||
+  if (!config->LoadFromFile(source_path) ||
       !config->GetString("schema/schema_id", &schema_id) || schema_id.empty()) {
-    LOG(ERROR) << "invalid schema definition in '" << source_path_ << "'.";
+    LOG(ERROR) << "invalid schema definition in '" << source_path << "'.";
     return false;
   }
 
-  the<DeploymentTask> config_file_update(
-      new ConfigFileUpdate(schema_id + ".schema.yaml", "schema/version"));
-  if (!config_file_update->Run(deployer)) {
+  if (!batch.UpdateSchemaConfig(schema_id)) {
     return false;
   }
   // reload compiled config
@@ -397,6 +514,7 @@ bool SchemaUpdate::Run(Deployer* deployer) {
   string dict_name;
   if (!config->GetString("translator/dictionary", &dict_name)) {
     // not requiring a dictionary
+    batch.SchemaBuilt(schema_id);
     return true;
   }
   LOG(INFO) << "preparing dictionary '" << dict_name << "'.";
@@ -404,9 +522,10 @@ bool SchemaUpdate::Run(Deployer* deployer) {
     return false;
   }
   CompileUnit unit;
-  switch (CreateDictionaryCompileUnit(schema_id, std::move(config), verbose_,
+  switch (CreateDictionaryCompileUnit(schema_id, std::move(config), verbose,
                                       &unit)) {
     case CompileUnitResult::kTrivial:
+      batch.SchemaBuilt(schema_id);
       return true;
     case CompileUnitResult::kError:
       return false;
@@ -420,12 +539,17 @@ bool SchemaUpdate::Run(Deployer* deployer) {
     return false;
   }
   CompileScheduler scheduler;
-  auto result = scheduler.Run(graph);
+  auto result = scheduler.Run(graph, batch.built_schemas());
   if (!result) {
     LOG(ERROR) << "error in compile graph.";
     return false;
   }
   return result->failure == 0;
+}
+
+bool SchemaUpdate::Run(Deployer* deployer) {
+  SchemaDeploymentBatch batch(deployer);
+  return batch.Complete(UpdateSchema(deployer, source_path_, verbose_, batch));
 }
 
 ConfigFileUpdate::ConfigFileUpdate(TaskInitializer arg) {
@@ -477,6 +601,12 @@ static bool ConfigNeedsUpdate(Config* config) {
 }
 
 bool ConfigFileUpdate::Run(Deployer* deployer) {
+  return Run(deployer, false);
+}
+
+bool ConfigFileUpdate::Run(Deployer* deployer,
+                           bool require_build_success,
+                           const function<bool(const path&)>& prepare) {
   const path shared_data_path(deployer->shared_data_dir);
   const path user_data_path(deployer->user_data_dir);
   // trash deprecated user copy created by an older version of Rime
@@ -488,20 +618,38 @@ bool ConfigFileUpdate::Run(Deployer* deployer) {
     LOG(WARNING) << "deprecated user copy of '" << file_name_
                  << "' is moved to " << trash;
   }
+  if (prepare) {
+    // Resolve the same source as the config compiler after replacing an
+    // obsolete user copy, including when --compile was given another path.
+    the<ResourceResolver> resolver(
+        ConfigResourceProvider::CreateResourceResolver(
+            ConfigResourceProvider::kDefaultResourceType));
+    if (!prepare(resolver->ResolvePath(resolver->ToResourceId(file_name_))))
+      return false;
+  }
   // build the config file if needs update
   the<Config> config(Config::Require("config")->Create(file_name_));
   if (ConfigNeedsUpdate(config.get())) {
     if (!MaybeCreateDirectory(deployer->staging_dir)) {
       return false;
     }
-    config.reset(Config::Require("config_builder")->Create(file_name_));
+    auto* factory = Config::Require("config_builder");
+    if (!factory)
+      return false;
+    if (require_build_success) {
+      if (auto* builder = dynamic_cast<ConfigBuilderComponent*>(factory))
+        return builder->BuildFile(file_name_);
+    }
+    config.reset(factory->Create(file_name_));
+    if (require_build_success && !config)
+      return false;
   }
   return true;
 }
 
 bool PrebuildAllSchemas::Run(Deployer* deployer) {
+  SchemaDeploymentBatch batch(deployer);
   const path shared_data_path(deployer->shared_data_dir);
-  const path user_data_path(deployer->user_data_dir);
   if (!fs::exists(shared_data_path) || !fs::is_directory(shared_data_path))
     return false;
   bool success = true;
@@ -509,12 +657,11 @@ bool PrebuildAllSchemas::Run(Deployer* deployer) {
        ++iter) {
     path entry(iter->path());
     if (boost::ends_with(entry.filename().to_utf8_string(), ".schema.yaml")) {
-      the<DeploymentTask> t(new SchemaUpdate(entry));
-      if (!t->Run(deployer))
+      if (!UpdateSchema(deployer, entry, false, batch))
         success = false;
     }
   }
-  return success;
+  return batch.Complete(success);
 }
 
 bool SymlinkingPrebuiltDictionaries::Run(Deployer* deployer) {

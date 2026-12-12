@@ -63,6 +63,9 @@ class ConfigFileUpdate : public DeploymentTask {
       : file_name_(file_name), version_key_(version_key) {}
   ConfigFileUpdate(TaskInitializer arg);
   bool Run(Deployer* deployer) override;
+  bool Run(Deployer* deployer,
+           bool require_build_success,
+           const function<bool(const path&)>& prepare = {});
 
  protected:
   string file_name_;

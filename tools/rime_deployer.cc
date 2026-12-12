@@ -15,6 +15,10 @@
 
 using namespace rime;
 
+#ifdef RIME_LINK_DEPLOYER_PLUGINS
+extern void rime_require_module_plugins();
+#endif
+
 int add_schema(int count, char* schemas[]) {
   Config config;
   if (!config.LoadFromFile(path{"default.custom.yaml"})) {
@@ -78,6 +82,10 @@ static void setup_deployer(Deployer* deployer, int argc, char* argv[]) {
 }
 
 int main(int argc, char* argv[]) {
+#ifdef RIME_LINK_DEPLOYER_PLUGINS
+  // Retain the separate plugin library even when linking with --as-needed.
+  rime_require_module_plugins();
+#endif
   unsigned int codepage = SetConsoleOutputCodePage();
   SetupLogging("rime.tools");
 
