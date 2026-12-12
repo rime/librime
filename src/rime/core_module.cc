@@ -21,7 +21,7 @@ static void rime_core_initialize() {
   Registry& r = Registry::instance();
 
   auto* config_builder =
-      new ConfigComponent<ConfigBuilder>([&](ConfigBuilder* builder) {
+      new ConfigBuilderComponent([&](ConfigBuilder* builder) {
         builder->InstallPlugin(new AutoPatchConfigPlugin);
         builder->InstallPlugin(new DefaultConfigPlugin);
         builder->InstallPlugin(new LegacyPresetConfigPlugin);

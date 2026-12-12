@@ -45,6 +45,9 @@ extern void rime_require_module_levers();
   BOOST_PP_CAT(rime_require_module_, elem)();
 
 RIME_SEQ_FOR_EACH(RIME_PLUGIN_DECL, ~, RIME_EXTRA_MODULES)
+#ifdef RIME_EXTRA_DEPLOYER_MODULES
+RIME_SEQ_FOR_EACH(RIME_PLUGIN_DECL, ~, RIME_EXTRA_DEPLOYER_MODULES)
+#endif
 
 // link to default modules explicitly when building static library.
 void rime_declare_module_dependencies() {
@@ -53,6 +56,9 @@ void rime_declare_module_dependencies() {
   rime_require_module_gears();
   rime_require_module_levers();
   RIME_SEQ_FOR_EACH(RIME_PLUGIN_CALL, ~, RIME_EXTRA_MODULES)
+#ifdef RIME_EXTRA_DEPLOYER_MODULES
+  RIME_SEQ_FOR_EACH(RIME_PLUGIN_CALL, ~, RIME_EXTRA_DEPLOYER_MODULES)
+#endif
 }
 
 #undef RIME_PLUGIN_DECL
