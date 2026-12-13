@@ -41,6 +41,7 @@ class Spans {
   size_t Count() const { return vertices_.empty() ? 0 : vertices_.size() - 1; }
   size_t start() const { return vertices_.empty() ? 0 : vertices_.front(); }
   size_t end() const { return vertices_.empty() ? 0 : vertices_.back(); }
+  const vector<size_t>& vertices() const { return vertices_; }
   bool HasVertex(size_t vertex) const;
   void set_vertices(vector<size_t>&& vertices) { vertices_ = vertices; }
 
