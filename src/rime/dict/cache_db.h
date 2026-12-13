@@ -526,11 +526,10 @@ class CacheDb : public BaseDb {
       chunk->Append(k, v);
     }
     if (accessor->failed()) {
-      if (chunk->entries.empty()) {
-        load_cooldown_.Start();
-        LOG(ERROR) << "error reading db '" << this->name() << "'";
+      load_cooldown_.Start();
+      LOG(ERROR) << "error reading db '" << this->name() << "'";
+      if (chunk->entries.empty())
         return nullptr;
-      }
       // The next byte string after the last good key starts the unread range.
       chunk->hi = string(chunk->key(chunk->entries.size() - 1)) + '\0';
     }
