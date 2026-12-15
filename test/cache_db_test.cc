@@ -2,6 +2,7 @@
 // Copyright RIME Developers
 // Distributed under the BSD License
 //
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -103,6 +104,7 @@ class FlakyLevelDb : public LevelDb {
   using LevelDb::LevelDb;
 
   an<DbAccessor> Query(const string& key) override {
+    ++queries;
     auto accessor = LevelDb::Query(key);
     return accessor ? New<Accessor>(accessor, this) : nullptr;
   }
@@ -113,6 +115,7 @@ class FlakyLevelDb : public LevelDb {
 
   size_t fail_after = SIZE_MAX;
   bool fail_fetches = false;
+  size_t queries = 0;
 
  private:
   class Accessor : public DbAccessor {
@@ -524,10 +527,64 @@ TEST_F(CacheDbTest, ColdLoadInTransactionStaysBounded) {
   ExpectSameFrom("");
 }
 
+// A failed load isn't tried again on every seek, only after a delay.
+TEST_F(CacheDbTest, FailedLoadsAreNotRepeatedUntilDelayPasses) {
+  CacheDb<FlakyLevelDb> db(path{"cache_db_flaky_test.userdb"}, "cache_db_test");
+  db.Remove();
+  ASSERT_TRUE(db.Open());
+  for (int i = 0; i < 900; ++i)
+    ASSERT_TRUE(db.Update(MakeKey(i), MakeValue(i)));
+  ASSERT_TRUE(db.Close());
+  ASSERT_TRUE(db.Open());
+  db.set_retry_delay(std::chrono::hours(1));
+  string key;
+  string value;
+  auto accessor = db.Query(MakeKey(0));  // loads the first chunk
+  ASSERT_FALSE(accessor->failed());
+
+  db.fail_after = 0;
+  db.queries = 0;
+  for (int i = 300; i < 900; ++i) {
+    accessor = db.Query("");
+    accessor->Jump(MakeKey(i));
+    EXPECT_FALSE(accessor->GetNextRecord(&key, &value));
+    EXPECT_TRUE(accessor->exhausted());
+    EXPECT_TRUE(accessor->failed());
+  }
+  EXPECT_EQ(1u, db.queries);
+
+  // loaded ranges and point reads still work
+  EXPECT_EQ(1u, ScanFrom(&db, MakeKey(5), 1).size());
+  ASSERT_TRUE(db.Fetch(MakeKey(500), &value));
+  EXPECT_EQ(MakeValue(500), value);
+
+  // the error is gone, but the delay is not over
+  db.fail_after = SIZE_MAX;
+  EXPECT_TRUE(ScanFrom(&db, MakeKey(500), 1).empty());
+  // once it is, the same accessor recovers
+  db.set_retry_delay(std::chrono::milliseconds(0));
+  ASSERT_TRUE(accessor->GetNextRecord(&key, &value));
+  EXPECT_EQ(MakeKey(899), key);
+  EXPECT_FALSE(accessor->failed());
+  accessor.reset();
+
+  // reopening ends the delay
+  db.set_retry_delay(std::chrono::hours(1));
+  db.fail_after = 0;
+  EXPECT_TRUE(ScanFrom(&db, MakeKey(300), 1).empty());
+  db.fail_after = SIZE_MAX;
+  ASSERT_TRUE(db.Close());
+  ASSERT_TRUE(db.Open());
+  EXPECT_EQ(1u, ScanFrom(&db, MakeKey(300), 1).size());
+  db.Close();
+  db.Remove();
+}
+
 // A range that could only be read in part is not cached as if complete.
 TEST_F(CacheDbTest, ReadErrorsAreNotCached) {
   auto db = std::make_shared<CacheDb<FlakyLevelDb>>(
       path{"cache_db_flaky_test.userdb"}, "cache_db_test");
+  db->set_retry_delay(std::chrono::milliseconds(0));
   db->Remove();
   ASSERT_TRUE(db->Open());
   for (int i = 0; i < 600; ++i)
@@ -577,6 +634,7 @@ TEST_F(CacheDbTest, ReadErrorsAreNotCached) {
 
 TEST_F(CacheDbTest, FailedBackupKeepsLastSnapshot) {
   CacheDb<FlakyLevelDb> db(path{"backup_read_error.userdb"}, "backup");
+  db.set_retry_delay(std::chrono::milliseconds(0));
   db.Remove();
   ASSERT_TRUE(db.Open());
   for (int i = 0; i < 300; ++i)
