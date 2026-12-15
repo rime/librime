@@ -98,33 +98,7 @@ bool ReverseDb::Lookup(const string& text, string* result) {
 
 bool ReverseDb::Build(DictSettings* settings,
                       const Syllabary& syllabary,
-                      const Vocabulary& vocabulary,
-                      const ReverseLookupTable& stems,
-                      uint32_t dict_file_checksum) {
-  // Compatibility path for callers that still hold a full Vocabulary.
-  ReverseEntryList entries;
-  for (SyllableId syllable_id = 0;
-       syllable_id < static_cast<SyllableId>(syllabary.size()); ++syllable_id) {
-    auto it = vocabulary.find(syllable_id);
-    if (it == vocabulary.end())
-      continue;
-    for (const auto& e : it->second.entries) {
-      if (e.text.size() > (std::numeric_limits<uint32_t>::max)()) {
-        LOG(ERROR) << "dictionary entry text is too long: '" << e.text << "'";
-        return false;
-      }
-      entries.entries.push_back({entries.text.size(),
-                                 static_cast<uint32_t>(e.text.size()),
-                                 syllable_id, e.weight});
-      entries.text.append(e.text);
-    }
-  }
-  return Build(settings, syllabary, entries, stems, dict_file_checksum);
-}
-
-bool ReverseDb::Build(DictSettings* settings,
-                      const Syllabary& syllabary,
-                      ReverseEntryList& entries,
+                      const CompactVocabulary& vocabulary,
                       const ReverseLookupTable& stems,
                       uint32_t dict_file_checksum) {
   LOG(INFO) << "building reversedb...";
@@ -132,27 +106,57 @@ bool ReverseDb::Build(DictSettings* settings,
   syllables.reserve(syllabary.size());
   for (const auto& syllable : syllabary)
     syllables.push_back(syllable);
-  for (const auto& entry : entries.entries) {
-    if (entry.syllable_id < 0 ||
-        entry.syllable_id >= static_cast<SyllableId>(syllables.size())) {
+
+  // Reverse lookup maps a word to the codes of its single-syllable entries.
+  // Entry indexes are 32-bit, like the table metadata that counts them.
+  if (vocabulary.entries.size() > (std::numeric_limits<uint32_t>::max)()) {
+    LOG(ERROR) << "too many entries for the reverse lookup table.";
+    return false;
+  }
+  const auto is_single_syllable = [](const CompactEntry& entry) {
+    return entry.code_length == 1;
+  };
+  vector<uint32_t> order;
+  order.reserve(std::count_if(vocabulary.entries.begin(),
+                              vocabulary.entries.end(), is_single_syllable));
+  for (size_t i = 0; i < vocabulary.entries.size(); ++i) {
+    const auto& entry = vocabulary.entries[i];
+    if (!is_single_syllable(entry))
+      continue;
+    const SyllableId syllable_id = vocabulary.code_of(entry)[0];
+    if (syllable_id < 0 ||
+        syllable_id >= static_cast<SyllableId>(syllables.size())) {
       LOG(ERROR) << "invalid syllable id in reverse lookup entry: "
-                 << entry.syllable_id;
+                 << syllable_id;
       return false;
     }
+    order.push_back(static_cast<uint32_t>(i));
   }
 
-  std::sort(entries.entries.begin(), entries.entries.end(),
-            [&](const CompactDictEntry& a, const CompactDictEntry& b) {
-              std::string_view ta = entries.text_of(a);
-              std::string_view tb = entries.text_of(b);
-              if (ta != tb)
-                return ta < tb;
-              return syllables[a.syllable_id] < syllables[b.syllable_id];
-            });
+  // The loops below walk the entries in reverse lookup order, not in table
+  // order.
+  const auto ordered_entry = [&](size_t k) -> const CompactEntry& {
+    return vocabulary.entries[order[k]];
+  };
+  const auto ordered_text = [&](size_t k) {
+    return vocabulary.text_of(ordered_entry(k));
+  };
+  const auto ordered_syllable = [&](size_t k) {
+    return vocabulary.code_of(ordered_entry(k))[0];
+  };
+
+  std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+    const std::string_view ta = vocabulary.text_of(vocabulary.entries[a]);
+    const std::string_view tb = vocabulary.text_of(vocabulary.entries[b]);
+    if (ta != tb)
+      return ta < tb;
+    return syllables[vocabulary.code_of(vocabulary.entries[a])[0]] <
+           syllables[vocabulary.code_of(vocabulary.entries[b])[0]];
+  });
+  const size_t num_entries = order.size();
   size_t num_words = 0;
-  for (size_t j = 0; j < entries.entries.size(); ++j) {
-    if (j == 0 || entries.text_of(entries.entries[j]) !=
-                      entries.text_of(entries.entries[j - 1]))
+  for (size_t j = 0; j < num_entries; ++j) {
+    if (j == 0 || ordered_text(j) != ordered_text(j - 1))
       ++num_words;
   }
 
@@ -166,11 +170,10 @@ bool ReverseDb::Build(DictSettings* settings,
   StringTableBuilder key_trie_builder;
   {
     size_t i = 0;
-    for (size_t j = 0; j < entries.entries.size();) {
-      const std::string_view text = entries.text_of(entries.entries[j]);
+    for (size_t j = 0; j < num_entries;) {
+      const std::string_view text = ordered_text(j);
       key_trie_builder.AddView(text, 0.0, &key_ids[i++]);
-      while (j < entries.entries.size() &&
-             entries.text_of(entries.entries[j]) == text)
+      while (j < num_entries && ordered_text(j) == text)
         ++j;
     }
     for (const auto& v : stems) {
@@ -187,15 +190,13 @@ bool ReverseDb::Build(DictSettings* settings,
   {
     string value;
     size_t i = 0;
-    for (size_t j = 0; j < entries.entries.size();) {
-      const std::string_view text = entries.text_of(entries.entries[j]);
+    for (size_t j = 0; j < num_entries;) {
+      const std::string_view text = ordered_text(j);
       value.clear();
       SyllableId previous = 0;
       bool first = true;
-      for (; j < entries.entries.size() &&
-             entries.text_of(entries.entries[j]) == text;
-           ++j) {
-        const SyllableId syllable_id = entries.entries[j].syllable_id;
+      for (; j < num_entries && ordered_text(j) == text; ++j) {
+        const SyllableId syllable_id = ordered_syllable(j);
         if (!first && syllable_id == previous)
           continue;
         if (!first)
@@ -287,6 +288,17 @@ bool ReverseDb::Build(DictSettings* settings,
   std::strncpy(metadata_->format, kReverseFormat,
                reverse::Metadata::kFormatMaxLength);
   return true;
+}
+
+bool ReverseDb::Build(DictSettings* settings,
+                      const Syllabary& syllabary,
+                      const Vocabulary& vocabulary,
+                      const ReverseLookupTable& stems,
+                      uint32_t dict_file_checksum) {
+  CompactVocabulary compact;
+  if (!ConvertVocabulary(vocabulary, &compact))
+    return false;
+  return Build(settings, syllabary, compact, stems, dict_file_checksum);
 }
 
 bool ReverseDb::Save() {

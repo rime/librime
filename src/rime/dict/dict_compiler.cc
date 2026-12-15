@@ -9,7 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <limits>
+#include <functional>
 #include <string_view>
 
 #include <rime/algo/algebra.h>
@@ -30,20 +30,8 @@ namespace rime {
 
 namespace {
 
-bool GetCompactTextLength(std::string_view text, uint32_t* length) {
-  if (text.size() > (std::numeric_limits<uint32_t>::max)())
-    return false;
-  *length = static_cast<uint32_t>(text.size());
-  return true;
-}
-
-bool DetectAllSingleSyllable(const EntryCollector& collector) {
-  for (const auto& entry : collector.entries) {
-    if (!IsSingleSyllableCode(entry.code))
-      return false;
-  }
-  return true;
-}
+// Receives the vocabulary before the table build releases it.
+using OnVocabularyReady = std::function<bool(const CompactVocabulary&)>;
 
 void BuildSyllableIdMap(const Syllabary& syllabary,
                         map<string, SyllableId, std::less<>>* syllable_to_id) {
@@ -65,49 +53,27 @@ bool GetSyllableId(const map<string, SyllableId, std::less<>>& syllable_to_id,
   return true;
 }
 
-bool FillCompactEntries(
-    EntryCollector& collector,
-    const map<string, SyllableId, std::less<>>& syllable_to_id,
-    CompactDictEntryList* compact) {
-  compact->text.reserve(collector.total_text_bytes);
-  compact->entries.reserve(collector.entries.size());
-  // Consume collected entries from the front so the deque can release its
-  // memory while the target representation grows.
-  while (!collector.entries.empty()) {
-    auto& entry = collector.entries.front();
-    std::string_view syllable;
-    if (!GetSingleSyllable(entry.code, &syllable)) {
-      LOG(ERROR) << "unexpected multi-syllable code in compact build: '"
-                 << entry.code << "'";
-      return false;
-    }
-    uint32_t text_length = 0;
-    if (!GetCompactTextLength(entry.text, &text_length)) {
-      LOG(ERROR) << "dictionary entry text is too long: '" << entry.text << "'";
-      return false;
-    }
-    SyllableId syllable_id = 0;
-    if (!GetSyllableId(syllable_to_id, syllable, &syllable_id))
-      return false;
-    compact->entries.push_back(
-        {compact->text.size(), text_length, syllable_id,
-         log(entry.weight > 0 ? entry.weight : DBL_EPSILON)});
-    compact->text.append(entry.text);
-    collector.entries.pop_front();
-  }
-  return true;
+double GetCompactWeight(double weight) {
+  return log(weight > 0 ? weight : DBL_EPSILON);
 }
 
-bool FillVocabularyEntries(
+bool FillCompactVocabulary(
     EntryCollector& collector,
     const map<string, SyllableId, std::less<>>& syllable_to_id,
-    Vocabulary* vocabulary) {
+    CompactVocabulary* compact) {
+  compact->text.reserve(collector.total_text_bytes);
+  compact->entries.reserve(collector.entries.size());
+  size_t code_count = 0;
+  for (const auto& entry : collector.entries)
+    code_count += 1 + std::count(entry.code.begin(), entry.code.end(), ' ');
+  compact->codes.reserve(code_count);
+
   // Consume collected entries from the front so the deque can release its
-  // memory while the vocabulary grows.
+  // memory while the compact vocabulary grows.
+  vector<SyllableId> code;
   while (!collector.entries.empty()) {
     auto& entry = collector.entries.front();
-    // Views are enough here: the syllable map accepts heterogeneous keys.
-    Code code;
+    code.clear();
     std::string_view syllable;
     for (SyllableIterator it(entry.code); it.Next(&syllable);) {
       SyllableId syllable_id = 0;
@@ -115,114 +81,70 @@ bool FillVocabularyEntries(
         return false;
       code.push_back(syllable_id);
     }
-    auto* entries = vocabulary->LocateEntries(code);
-    if (entries) {
-      ShortDictEntry e;
-      e.code.swap(code);
-      e.text.swap(entry.text);
-      e.weight = log(entry.weight > 0 ? entry.weight : DBL_EPSILON);
-      entries->push_back(std::move(e));
-    } else {
-      LOG(ERROR) << "Error locating entries in vocabulary.";
+    if (!AppendCompactEntry(entry.text, code.data(), code.size(),
+                            GetCompactWeight(entry.weight), compact)) {
+      return false;
     }
     collector.entries.pop_front();
   }
   return true;
 }
 
-void SortCompactEntries(DictSettings* settings,
-                        size_t num_syllables,
-                        CompactDictEntryList* compact) {
+void SortCompactVocabulary(DictSettings* settings, CompactVocabulary* compact) {
+  const bool sort_by_weight = settings->sort_order() != "original";
   std::stable_sort(
       compact->entries.begin(), compact->entries.end(),
-      [&](const CompactDictEntry& a, const CompactDictEntry& b) {
-        if (a.syllable_id != b.syllable_id)
-          return a.syllable_id < b.syllable_id;
-        if (settings->sort_order() != "original" && a.weight != b.weight)
+      [&, sort_by_weight](const CompactEntry& a, const CompactEntry& b) {
+        const SyllableId* a_code = compact->code_of(a);
+        const SyllableId* b_code = compact->code_of(b);
+        const size_t a_prefix =
+            std::min<size_t>(a.code_length, Code::kIndexCodeMaxLength);
+        const size_t b_prefix =
+            std::min<size_t>(b.code_length, Code::kIndexCodeMaxLength);
+        if (std::lexicographical_compare(a_code, a_code + a_prefix, b_code,
+                                         b_code + b_prefix))
+          return true;
+        if (std::lexicographical_compare(b_code, b_code + b_prefix, a_code,
+                                         a_code + a_prefix))
+          return false;
+        // Keep the exact index-length entries before the longer tail entries.
+        // Within each node, preserve the collected entry order.
+        const bool a_exact = a.code_length == a_prefix;
+        const bool b_exact = b.code_length == b_prefix;
+        if (a_exact != b_exact)
+          return a_exact;
+        if (sort_by_weight && a.weight != b.weight)
           return a.weight > b.weight;
         return false;
       });
-  compact->page_offsets.assign(num_syllables + 1, 0);
-  for (const auto& entry : compact->entries)
-    ++compact->page_offsets[entry.syllable_id + 1];
-  for (size_t i = 1; i < compact->page_offsets.size(); ++i)
-    compact->page_offsets[i] += compact->page_offsets[i - 1];
 }
 
-bool ExtractReverseEntries(const Vocabulary& vocabulary,
-                           CompactDictEntryList* reverse_entries) {
-  for (const auto& page : vocabulary) {
-    for (const auto& entry : page.second.entries) {
-      uint32_t text_length = 0;
-      if (!GetCompactTextLength(entry.text, &text_length)) {
-        LOG(ERROR) << "dictionary entry text is too long: '" << entry.text
-                   << "'";
-        return false;
-      }
-      reverse_entries->entries.push_back({reverse_entries->text.size(),
-                                          text_length, page.first,
-                                          entry.weight});
-      reverse_entries->text.append(entry.text);
-    }
-  }
-  return true;
-}
-
+// Builds the table from the collected entries, letting the caller use the
+// vocabulary before the table build releases it.
 bool BuildCompactTable(Table* table,
                        EntryCollector& collector,
                        DictSettings* settings,
                        uint32_t dict_file_checksum,
-                       bool build_reverse,
-                       CompactDictEntryList* reverse_entries) {
+                       const OnVocabularyReady& on_vocabulary_ready) {
   map<string, SyllableId, std::less<>> syllable_to_id;
   BuildSyllableIdMap(collector.syllabary, &syllable_to_id);
-  CompactDictEntryList compact_entries;
-  if (!FillCompactEntries(collector, syllable_to_id, &compact_entries))
+  CompactVocabulary vocabulary;
+  if (!FillCompactVocabulary(collector, syllable_to_id, &vocabulary))
     return false;
-  SortCompactEntries(settings, collector.syllabary.size(), &compact_entries);
+  SortCompactVocabulary(settings, &vocabulary);
+  // The table build releases the vocabulary before building the string table,
+  // so anything else that needs the entries runs first.
+  if (on_vocabulary_ready && !on_vocabulary_ready(vocabulary))
+    return false;
   table->Remove();
-  if (!table->Build(collector.syllabary, compact_entries, collector.num_entries,
-                    dict_file_checksum) ||
-      !table->Save()) {
+  if (!table->Build(collector.syllabary, vocabulary, collector.num_entries,
+                    dict_file_checksum)) {
     return false;
   }
-  if (build_reverse) {
-    // The reverse db does not need page offsets; drop them before moving the
-    // remaining data over.
-    compact_entries.page_offsets.clear();
-    compact_entries.page_offsets.shrink_to_fit();
-    *reverse_entries = std::move(compact_entries);
-  }
-  return true;
-}
-
-bool BuildVocabularyTable(Table* table,
-                          EntryCollector& collector,
-                          DictSettings* settings,
-                          uint32_t dict_file_checksum,
-                          bool build_reverse,
-                          CompactDictEntryList* reverse_entries) {
-  map<string, SyllableId, std::less<>> syllable_to_id;
-  BuildSyllableIdMap(collector.syllabary, &syllable_to_id);
-  Vocabulary vocabulary;
-  if (!FillVocabularyEntries(collector, syllable_to_id, &vocabulary))
-    return false;
-  if (settings->sort_order() != "original")
-    vocabulary.SortHomophones();
-  if (build_reverse) {
-    // Multi-syllable dictionaries still copy reverse data; the compact path
-    // above is the primary memory optimization.
-    reverse_entries->text.reserve(collector.total_text_bytes);
-    reverse_entries->entries.reserve(collector.num_entries);
-  }
-  table->Remove();
-  const bool built =
-      table->Build(collector.syllabary, vocabulary, collector.num_entries,
-                   dict_file_checksum, /*release_vocabulary=*/true, [&]() {
-                     return !build_reverse ||
-                            ExtractReverseEntries(vocabulary, reverse_entries);
-                   });
-  return built && table->Save();
+  // Save() builds the string table, the memory peak of a compile, so release
+  // the vocabulary now.
+  vocabulary = CompactVocabulary{};
+  return table->Save();
 }
 
 }  // namespace
@@ -442,35 +364,26 @@ bool DictCompiler::BuildTable(int table_index,
   }
 
   const bool primary_table = (table_index == 0);
-  CompactDictEntryList reverse_entries;
-  const bool built =
-      DetectAllSingleSyllable(collector)
-          ? BuildCompactTable(table.get(), collector, settings,
-                              dict_file_checksum, primary_table,
-                              &reverse_entries)
-          : BuildVocabularyTable(table.get(), collector, settings,
-                                 dict_file_checksum, primary_table,
-                                 &reverse_entries);
-  if (!built)
-    return false;
-  // build reverse db for the primary table
-  if (primary_table &&
-      !BuildReverseDb(settings, collector.syllabary, reverse_entries,
-                      collector.stems, dict_file_checksum)) {
-    return false;
+  OnVocabularyReady on_vocabulary_ready;
+  if (primary_table) {
+    on_vocabulary_ready = [&](const CompactVocabulary& vocabulary) {
+      return BuildReverseDb(settings, collector.syllabary, vocabulary,
+                            collector.stems, dict_file_checksum);
+    };
   }
-  return true;
+  return BuildCompactTable(table.get(), collector, settings, dict_file_checksum,
+                           on_vocabulary_ready);
 }
 
 bool DictCompiler::BuildReverseDb(DictSettings* settings,
                                   const Syllabary& syllabary,
-                                  CompactDictEntryList& reverse_entries,
+                                  const CompactVocabulary& vocabulary,
                                   const ReverseLookupTable& stems,
                                   uint32_t dict_file_checksum) {
   // build .reverse.bin
   auto target_path = target_resolver_->ResolvePath(dict_name_ + ".reverse.bin");
   ReverseDb reverse_db(target_path);
-  if (!reverse_db.Build(settings, syllabary, reverse_entries, stems,
+  if (!reverse_db.Build(settings, syllabary, vocabulary, stems,
                         dict_file_checksum) ||
       !reverse_db.Save()) {
     LOG(ERROR) << "error building reversedb.";
