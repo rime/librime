@@ -11,6 +11,8 @@
 #include <cstring>
 #include <functional>
 
+#include <boost/container/small_vector.hpp>
+
 #include <rime/common.h>
 #include <rime/dict/compact_entries.h>
 #include <rime/dict/mapped_file.h>
@@ -99,15 +101,15 @@ struct Metadata {
 class TableAccessor {
  public:
   TableAccessor() = default;
-  TableAccessor(const Code& index_code,
+  TableAccessor(Code index_code,
                 const List<table::Entry>* entries,
                 double credibility = 0.0,
                 double quality_len = 0.0);
-  TableAccessor(const Code& index_code,
+  TableAccessor(Code index_code,
                 const Array<table::Entry>* entries,
                 double credibility = 0.0,
                 double quality_len = 0.0);
-  TableAccessor(const Code& index_code,
+  TableAccessor(Code index_code,
                 const table::TailIndex* code_map,
                 double credibility = 0.0,
                 double quality_len = 0.0);
@@ -134,6 +136,15 @@ class TableAccessor {
 };
 
 using TableQueryResult = map<int, vector<TableAccessor>>;
+
+// A query walks at most Code::kIndexCodeMaxLength levels plus the tail lookup,
+// and every level pushes one entry. Copies of a TableQuery (one per queued
+// branch) therefore stay inline instead of allocating.
+template <class T>
+using TableQueryStack =
+    boost::container::small_vector<T, Code::kIndexCodeMaxLength + 1>;
+
+using TableQueryCode = TableQueryStack<SyllableId>;
 
 struct SyllableGraph;
 
@@ -169,10 +180,10 @@ class TableQuery {
 
  protected:
   size_t level_ = 0;
-  Code index_code_;
-  vector<double> credibility_;
-  vector<double> quality_len_;
-  vector<size_t> last_pos_;
+  TableQueryCode index_code_;
+  TableQueryStack<double> credibility_;
+  TableQueryStack<double> quality_len_;
+  TableQueryStack<size_t> last_pos_;
 
  private:
   bool Walk(SyllableId syllable_id);
