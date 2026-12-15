@@ -182,7 +182,7 @@ int Syllabifier::BuildSyllableGraph(const string& input,
     for (auto j = graph->edges[i].begin(); j != graph->edges[i].end();) {
       if (good.find(j->first) == good.end()) {
         // not connected
-        graph->edges[i].erase(j++);
+        j = graph->edges[i].erase(j);
         continue;
       }
       // remove disqualified syllables (eg. matching abbreviated spellings)
@@ -194,14 +194,14 @@ int Syllabifier::BuildSyllableGraph(const string& input,
           continue;  // Don't care correction edges
         }
         if (k->second.type > last_type) {
-          j->second.erase(k++);
+          k = j->second.erase(k);
         } else {
           edge_type = std::min(k->second.type, edge_type);
           ++k;
         }
       }
       if (j->second.empty()) {
-        graph->edges[i].erase(j++);
+        j = graph->edges[i].erase(j);
       } else {
         if (edge_type < kAbbreviation)
           CheckOverlappedSpellings(graph, i, j->first);
