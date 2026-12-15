@@ -51,7 +51,7 @@ class DictCompiler {
                   const Syllabary& syllabary);
   bool BuildReverseDb(DictSettings* settings,
                       const Syllabary& syllabary,
-                      CompactDictEntryList& reverse_entries,
+                      const CompactVocabulary& vocabulary,
                       const ReverseLookupTable& stems,
                       uint32_t dict_file_checksum);
 

@@ -108,9 +108,14 @@ TEST(ReverseLookupDictionary, BuildsCompactEntriesAndStems) {
       rime::path{"reverse_compact_builder_test.bin"});
   db->Remove();
   rime::Syllabary syllabary{"a", "b"};
-  rime::CompactDictEntryList entries;
+  rime::CompactVocabulary entries;
   entries.text = "sharedother";
-  entries.entries = {{0, 6, 0, 1.0}, {0, 6, 1, 2.0}, {6, 5, 1, 3.0}};
+  entries.codes = {0, 1, 1, 0, 1};
+  // {text_offset, text_length, code_offset, code_length, weight}
+  entries.entries = {{0, 6, 0, 1, 1.0},
+                     {0, 6, 1, 1, 2.0},
+                     {6, 5, 2, 1, 3.0},
+                     {6, 5, 3, 2, 4.0}};  // multi-syllable, ignored
   rime::ReverseLookupTable stems;
   stems["shared"].insert("z");
 
