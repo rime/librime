@@ -123,6 +123,8 @@ class ConfigComponent : public ConfigComponentBase {
   an<ConfigData> LoadConfig(const string& config_id) override {
     return loader_.LoadConfig(resource_resolver_.get(), config_id);
   }
+
+ protected:
   Loader loader_;
 };
 
@@ -146,7 +148,19 @@ class ConfigBuilder {
   bool ApplyPlugins(ConfigCompiler* compiler, an<ConfigResource> resource);
 
  private:
+  friend class ConfigBuilderComponent;
+  bool Build(ResourceResolver* resolver,
+             const string& config_id,
+             an<ConfigData>* output = nullptr);
   vector<the<ConfigCompilerPlugin>> plugins_;
+};
+
+// Create() retains the best-effort config. A deployment which needs the
+// generated file can instead check the compiler's load, link and save result.
+class RIME_DLL ConfigBuilderComponent : public ConfigComponent<ConfigBuilder> {
+ public:
+  using ConfigComponent<ConfigBuilder>::ConfigComponent;
+  bool BuildFile(const string& file_name);
 };
 
 }  // namespace rime

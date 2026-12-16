@@ -243,13 +243,28 @@ bool MultiplePlugins<Container>::ReviewedByAll(Reviewer reviewer,
 
 an<ConfigData> ConfigBuilder::LoadConfig(ResourceResolver* resource_resolver,
                                          const string& config_id) {
+  an<ConfigData> data;
+  Build(resource_resolver, config_id, &data);
+  return data;
+}
+
+bool ConfigBuilder::Build(ResourceResolver* resource_resolver,
+                          const string& config_id,
+                          an<ConfigData>* output) {
   MultiplePlugins<decltype(plugins_)> multiple_plugins(plugins_);
   ConfigCompiler compiler(resource_resolver, &multiple_plugins);
   auto resource = compiler.Compile(config_id);
-  if (resource->loaded && !compiler.Link(resource)) {
+  const bool success = resource->loaded && compiler.Link(resource);
+  if (resource->loaded && !success)
     LOG(ERROR) << "error building config: " << config_id;
-  }
-  return resource->data;
+  if (output)
+    *output = resource->data;
+  return success;
+}
+
+bool ConfigBuilderComponent::BuildFile(const string& file_name) {
+  return loader_.Build(resource_resolver_.get(),
+                       resource_resolver_->ToResourceId(file_name));
 }
 
 }  // namespace rime

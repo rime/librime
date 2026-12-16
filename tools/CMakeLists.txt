@@ -28,6 +28,10 @@ target_link_libraries(rime_deployer
   PRIVATE ${rime_library}
   ${rime_dict_library}
   ${rime_levers_library})
+if(rime_plugins_library AND rime_plugins_deployer_modules)
+  target_link_libraries(rime_deployer PRIVATE ${rime_plugins_library})
+  target_compile_definitions(rime_deployer PRIVATE RIME_LINK_DEPLOYER_PLUGINS)
+endif()
 rime_setup_executable(rime_deployer ${rime_tools_output_dir})
 
 set(rime_dict_manager_src "rime_dict_manager.cc")
