@@ -45,6 +45,14 @@ target_link_libraries(rime_patch
   ${rime_levers_library})
 rime_setup_executable(rime_patch ${rime_tools_output_dir})
 
+set(rime_bench_src "rime_bench.cc")
+add_executable(rime_bench ${rime_bench_src})
+target_link_libraries(rime_bench PRIVATE ${rime_library})
+if(WIN32)
+  target_link_libraries(rime_bench PRIVATE psapi)
+endif()
+rime_setup_executable(rime_bench ${rime_tools_output_dir})
+
 install(TARGETS rime_deployer RUNTIME DESTINATION ${BIN_INSTALL_DIR})
 install(TARGETS rime_dict_manager RUNTIME DESTINATION ${BIN_INSTALL_DIR})
 install(TARGETS rime_patch RUNTIME DESTINATION ${BIN_INSTALL_DIR})
@@ -82,6 +90,7 @@ foreach(tool_target
     rime_deployer
     rime_dict_manager
     rime_patch
+    rime_bench
     rime_table_decompiler)
   if(TARGET ${tool_target})
     add_dependencies(${tool_target} rime_tools_data)
