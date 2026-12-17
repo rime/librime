@@ -71,15 +71,15 @@ TEST(ReverseLookupDictionary, BuildsAndReloadsEntriesAndStems) {
   auto db = rime::New<rime::ReverseDb>(rime::path{"reverse_builder_test.bin"});
   db->Remove();
   rime::Syllabary syllabary{"a", "b", "c"};
-  rime::CompactVocabulary vocabulary;
+  rime::Vocabulary vocabulary;
   const rime::SyllableId code_a[] = {0};
   const rime::SyllableId code_b[] = {1};
   const rime::SyllableId code_ab[] = {0, 1};
-  ASSERT_TRUE(rime::AppendCompactEntry("shared", code_a, 1, 1.0, &vocabulary));
-  ASSERT_TRUE(rime::AppendCompactEntry("shared", code_b, 1, 2.0, &vocabulary));
-  ASSERT_TRUE(rime::AppendCompactEntry("other", code_b, 1, 3.0, &vocabulary));
+  ASSERT_TRUE(vocabulary.AddEntry("shared", code_a, 1, 1.0));
+  ASSERT_TRUE(vocabulary.AddEntry("shared", code_b, 1, 2.0));
+  ASSERT_TRUE(vocabulary.AddEntry("other", code_b, 1, 3.0));
   // Multi-syllable entries are ignored by reverse lookup.
-  ASSERT_TRUE(rime::AppendCompactEntry("other", code_ab, 2, 4.0, &vocabulary));
+  ASSERT_TRUE(vocabulary.AddEntry("other", code_ab, 2, 4.0));
   rime::ReverseLookupTable stems;
   stems["shared"].insert("z");
   stems["shared"].insert("a");

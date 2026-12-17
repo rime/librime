@@ -6,6 +6,7 @@
 //
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -101,6 +102,49 @@ void DictEntryFilterBinder::AddFilter(DictEntryFilter filter) {
       return previous_filter(e) && filter(e);
     };
   }
+}
+
+bool Vocabulary::AddEntry(std::string_view entry_text,
+                          const SyllableId* code,
+                          size_t code_length,
+                          double weight) {
+  if (!code || code_length == 0) {
+    LOG(ERROR) << "empty code in vocabulary entry.";
+    return false;
+  }
+  constexpr size_t kMaxOffset = (std::numeric_limits<uint32_t>::max)();
+  const size_t text_offset = text.size();
+  const size_t code_offset = codes.size();
+  if (entry_text.size() > kMaxOffset || code_length > kMaxOffset ||
+      text_offset > kMaxOffset || code_offset > kMaxOffset) {
+    LOG(ERROR) << "dictionary entry is too large to build.";
+    return false;
+  }
+
+  Entry entry;
+  entry.text_offset = static_cast<uint32_t>(text_offset);
+  entry.text_length = static_cast<uint32_t>(entry_text.size());
+  entry.code_offset = static_cast<uint32_t>(code_offset);
+  entry.code_length = static_cast<uint32_t>(code_length);
+  entry.weight = weight;
+  text.append(entry_text.data(), entry_text.size());
+  codes.insert(codes.end(), code, code + code_length);
+  entries.push_back(entry);
+  return true;
+}
+
+bool Vocabulary::Validate() const {
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const Entry& entry = entries[i];
+    if (entry.code_length == 0 || entry.code_offset > codes.size() ||
+        entry.code_length > codes.size() - entry.code_offset ||
+        entry.text_offset > text.size() ||
+        entry.text_length > text.size() - entry.text_offset) {
+      LOG(ERROR) << "vocabulary entry " << i << " is out of bounds.";
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace rime

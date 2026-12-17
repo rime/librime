@@ -79,10 +79,9 @@ TEST(RimeStringTableTest, NewTableImageIsAligned) {
   rime::Table table(rime::path{"string_table_writer_test.bin"});
   table.Remove();
   rime::Syllabary syllabary{"alpha"};
-  rime::CompactVocabulary vocabulary;
+  rime::Vocabulary vocabulary;
   const rime::SyllableId syllable_id = 0;
-  ASSERT_TRUE(
-      rime::AppendCompactEntry("alpha", &syllable_id, 1, 0.0, &vocabulary));
+  ASSERT_TRUE(vocabulary.AddEntry("alpha", &syllable_id, 1, 0.0));
   ASSERT_TRUE(table.Build(syllabary, vocabulary, 1));
   ASSERT_TRUE(table.Save());
   ASSERT_TRUE(table.Load());
@@ -99,10 +98,9 @@ TEST(RimeStringTableTest, NewReverseImagesAreAligned) {
   rime::ReverseDb reverse(rime::path{"string_table_reverse_test.bin"});
   reverse.Remove();
   rime::Syllabary syllabary{"alpha"};
-  rime::CompactVocabulary vocabulary;
+  rime::Vocabulary vocabulary;
   const rime::SyllableId syllable_id = 0;
-  ASSERT_TRUE(
-      rime::AppendCompactEntry("alpha", &syllable_id, 1, 0.0, &vocabulary));
+  ASSERT_TRUE(vocabulary.AddEntry("alpha", &syllable_id, 1, 0.0));
   ASSERT_TRUE(reverse.Build(nullptr, syllabary, vocabulary, {}, 0));
   ASSERT_TRUE(reverse.Save());
   ASSERT_TRUE(reverse.Load());
