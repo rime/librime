@@ -71,14 +71,15 @@ TEST(ReverseLookupDictionary, BuildsAndReloadsEntriesAndStems) {
   auto db = rime::New<rime::ReverseDb>(rime::path{"reverse_builder_test.bin"});
   db->Remove();
   rime::Syllabary syllabary{"a", "b", "c"};
-  rime::Vocabulary vocabulary;
-  rime::ShortDictEntry entry;
-  entry.text = "shared";
-  vocabulary[0].entries.push_back(entry);
-  vocabulary[1].entries.push_back(entry);
-  rime::ShortDictEntry other;
-  other.text = "other";
-  vocabulary[1].entries.push_back(other);
+  rime::CompactVocabulary vocabulary;
+  const rime::SyllableId code_a[] = {0};
+  const rime::SyllableId code_b[] = {1};
+  const rime::SyllableId code_ab[] = {0, 1};
+  ASSERT_TRUE(rime::AppendCompactEntry("shared", code_a, 1, 1.0, &vocabulary));
+  ASSERT_TRUE(rime::AppendCompactEntry("shared", code_b, 1, 2.0, &vocabulary));
+  ASSERT_TRUE(rime::AppendCompactEntry("other", code_b, 1, 3.0, &vocabulary));
+  // Multi-syllable entries are ignored by reverse lookup.
+  ASSERT_TRUE(rime::AppendCompactEntry("other", code_ab, 2, 4.0, &vocabulary));
   rime::ReverseLookupTable stems;
   stems["shared"].insert("z");
   stems["shared"].insert("a");
@@ -100,36 +101,6 @@ TEST(ReverseLookupDictionary, BuildsAndReloadsEntriesAndStems) {
   EXPECT_EQ("b", result);
   EXPECT_FALSE(dictionary.ReverseLookup("stem-only", &result));
   EXPECT_FALSE(dictionary.LookupStems("other", &result));
-  db->Remove();
-}
-
-TEST(ReverseLookupDictionary, BuildsCompactEntriesAndStems) {
-  auto db = rime::New<rime::ReverseDb>(
-      rime::path{"reverse_compact_builder_test.bin"});
-  db->Remove();
-  rime::Syllabary syllabary{"a", "b"};
-  rime::CompactVocabulary entries;
-  entries.text = "sharedother";
-  entries.codes = {0, 1, 1, 0, 1};
-  // {text_offset, text_length, code_offset, code_length, weight}
-  entries.entries = {{0, 6, 0, 1, 1.0},
-                     {0, 6, 1, 1, 2.0},
-                     {6, 5, 2, 1, 3.0},
-                     {6, 5, 3, 2, 4.0}};  // multi-syllable, ignored
-  rime::ReverseLookupTable stems;
-  stems["shared"].insert("z");
-
-  ASSERT_TRUE(db->Build(nullptr, syllabary, entries, stems, 456));
-  ASSERT_TRUE(db->Save());
-  ASSERT_TRUE(db->Load());
-  rime::ReverseLookupDictionary dictionary(db);
-  rime::string result;
-  ASSERT_TRUE(dictionary.ReverseLookup("shared", &result));
-  EXPECT_EQ("a b", result);
-  ASSERT_TRUE(dictionary.ReverseLookup("other", &result));
-  EXPECT_EQ("b", result);
-  ASSERT_TRUE(dictionary.LookupStems("shared", &result));
-  EXPECT_EQ("z", result);
   db->Remove();
 }
 #endif

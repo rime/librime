@@ -12,6 +12,7 @@
 
 #include <rime/common.h>
 #include <rime/dict/vocabulary.h>
+#include <rime_api.h>
 
 namespace rime {
 
@@ -51,14 +52,11 @@ struct CompactVocabulary {
 
 // Appends one entry to the vocabulary. Fails when the blobs outgrow the 32-bit
 // offsets, or when the code is empty.
-bool AppendCompactEntry(std::string_view text,
-                        const SyllableId* code,
-                        size_t code_length,
-                        double weight,
-                        CompactVocabulary* dest);
-
-// Converts a legacy paged vocabulary into a compact one.
-bool ConvertVocabulary(const Vocabulary& vocabulary, CompactVocabulary* dest);
+RIME_DLL bool AppendCompactEntry(std::string_view text,
+                                 const SyllableId* code,
+                                 size_t code_length,
+                                 double weight,
+                                 CompactVocabulary* dest);
 
 // Checks that every entry points inside the text and code blobs.
 bool ValidateCompactVocabulary(const CompactVocabulary& vocabulary);
