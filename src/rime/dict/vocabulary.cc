@@ -56,14 +56,6 @@ string Code::ToString() const {
   return stream.str();
 }
 
-bool ShortDictEntry::operator<(const ShortDictEntry& other) const {
-  // Sort different entries sharing the same code by weight desc.
-  if (weight != other.weight)
-    return weight > other.weight;
-  // reduce carbon emission
-  return false;  // text < other.text;
-}
-
 bool DictEntry::operator<(const DictEntry& other) const {
   // Sort different entries sharing the same code by weight desc.
   if (weight != other.weight)
@@ -92,22 +84,6 @@ inline void sort_range(C& container, size_t start, size_t count) {
   std::stable_sort(i, j, dereference_less<typename C::value_type>);
 }
 
-void ShortDictEntryList::Sort() {
-  std::stable_sort(
-      begin(), end(),
-      [](const ShortDictEntry& a, const ShortDictEntry& b) { return a < b; });
-}
-
-void ShortDictEntryList::SortRange(size_t start, size_t count) {
-  if (start >= size())
-    return;
-  auto i(begin() + start);
-  auto j(start + count >= size() ? end() : i + count);
-  std::stable_sort(i, j, [](const ShortDictEntry& a, const ShortDictEntry& b) {
-    return a < b;
-  });
-}
-
 void DictEntryList::Sort() {
   sort(*this);
 }
@@ -124,35 +100,6 @@ void DictEntryFilterBinder::AddFilter(DictEntryFilter filter) {
     filter_ = [previous_filter, filter](an<DictEntry> e) {
       return previous_filter(e) && filter(e);
     };
-  }
-}
-
-ShortDictEntryList* Vocabulary::LocateEntries(const Code& code) {
-  Vocabulary* v = this;
-  size_t n = code.size();
-  for (size_t i = 0; i < n; ++i) {
-    int key = -1;
-    if (i < Code::kIndexCodeMaxLength)
-      key = code[i];
-    auto& page((*v)[key]);
-    if (i == n - 1 || i == Code::kIndexCodeMaxLength) {
-      return &page.entries;
-    } else {
-      if (!page.next_level) {
-        page.next_level = New<Vocabulary>();
-      }
-      v = page.next_level.get();
-    }
-  }
-  return nullptr;
-}
-
-void Vocabulary::SortHomophones() {
-  for (auto& v : *this) {
-    auto& page(v.second);
-    page.entries.Sort();
-    if (page.next_level)
-      page.next_level->SortHomophones();
   }
 }
 
