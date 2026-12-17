@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include <boost/algorithm/string.hpp>
+#include <boost/container/small_vector.hpp>
 #include <boost/scope_exit.hpp>
 
 #include <rime/algo/dynamics.h>
@@ -31,8 +32,10 @@ struct DfsState {
   size_t predict_word_from_depth;
   TickCount present_tick;
   Code code;
-  vector<double> credibility;
-  vector<double> quality_len;
+  // Depth is bounded by the input, but phrase queries cap it at 5 syllables;
+  // 8 keeps the common case inline and spills to the heap beyond that.
+  boost::container::small_vector<double, 8> credibility;
+  boost::container::small_vector<double, 8> quality_len;
   hash_map<int, DictEntryList> query_result;
   an<DbAccessor> accessor;
   string key;

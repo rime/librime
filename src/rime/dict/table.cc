@@ -24,31 +24,31 @@ const int kTableFormatLowestCompatible = 4.0;
 const char kTableFormatPrefix[] = "Rime::Table/";
 const size_t kTableFormatPrefixLen = sizeof(kTableFormatPrefix) - 1;
 
-TableAccessor::TableAccessor(const Code& index_code,
+TableAccessor::TableAccessor(Code index_code,
                              const List<table::Entry>* list,
                              double credibility,
                              double quality_len)
-    : index_code_(index_code),
+    : index_code_(std::move(index_code)),
       entries_(list->at.get()),
       size_(list->size),
       credibility_(credibility),
       quality_len_(quality_len) {}
 
-TableAccessor::TableAccessor(const Code& index_code,
+TableAccessor::TableAccessor(Code index_code,
                              const Array<table::Entry>* array,
                              double credibility,
                              double quality_len)
-    : index_code_(index_code),
+    : index_code_(std::move(index_code)),
       entries_(array->at),
       size_(array->size),
       credibility_(credibility),
       quality_len_(quality_len) {}
 
-TableAccessor::TableAccessor(const Code& index_code,
+TableAccessor::TableAccessor(Code index_code,
                              const table::TailIndex* code_map,
                              double credibility,
                              double quality_len)
-    : index_code_(index_code),
+    : index_code_(std::move(index_code)),
       long_entries_(code_map->at),
       size_(code_map->size),
       credibility_(credibility),
@@ -185,7 +185,11 @@ bool TableQuery::Walk(SyllableId syllable_id) {
   return true;
 }
 
-inline static Code add_syllable(Code code, SyllableId syllable_id) {
+static Code MakeIndexCode(const TableQueryCode& index_code,
+                          SyllableId syllable_id) {
+  Code code;
+  code.reserve(index_code.size() + 1);
+  code.assign(index_code.begin(), index_code.end());
   code.push_back(syllable_id);
   return code;
 }
@@ -200,8 +204,8 @@ TableAccessor TableQuery::Access(SyllableId syllable_id,
         syllable_id >= static_cast<SyllableId>(lv1_index_->size))
       return TableAccessor();
     auto* node = &lv1_index_->at[syllable_id];
-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
-                         credibility, quality_len);
+    return TableAccessor(MakeIndexCode(index_code_, syllable_id),
+                         &node->entries, credibility, quality_len);
   } else if (level_ == 1 || level_ == 2) {
     auto* index = (level_ == 1) ? lv2_index_ : lv3_index_;
     if (!index)
@@ -209,12 +213,15 @@ TableAccessor TableQuery::Access(SyllableId syllable_id,
     auto* node = find_node(index->begin(), index->end(), syllable_id);
     if (node == index->end())
       return TableAccessor();
-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
-                         credibility, quality_len);
+    return TableAccessor(MakeIndexCode(index_code_, syllable_id),
+                         &node->entries, credibility, quality_len);
   } else if (level_ == 3) {
     if (!lv4_index_)
       return TableAccessor();
-    return TableAccessor(index_code_, lv4_index_, credibility, quality_len);
+    Code code;
+    code.reserve(index_code_.size());
+    code.assign(index_code_.begin(), index_code_.end());
+    return TableAccessor(std::move(code), lv4_index_, credibility, quality_len);
   }
   return TableAccessor();
 }
