@@ -9,7 +9,6 @@
 #define RIME_TABLE_H_
 
 #include <cstring>
-#include <functional>
 
 #include <rime/common.h>
 #include <rime/dict/compact_entries.h>
@@ -191,13 +190,6 @@ class Table : public MappedFile {
   RIME_DLL bool Load();
   // Builds the string table and writes the file.
   RIME_DLL bool Save();
-  // Legacy build API; the table index is built from CompactVocabulary.
-  RIME_DLL bool Build(const Syllabary& syllabary,
-                      Vocabulary& vocabulary,
-                      size_t num_entries,
-                      uint32_t dict_file_checksum = 0,
-                      bool release_vocabulary = false,
-                      const std::function<bool()>& on_vocabulary_indexed = {});
   // Builds the table index from the compact vocabulary. The string table is
   // built in Save(), so the caller may release the vocabulary in between.
   RIME_DLL bool Build(const Syllabary& syllabary,
@@ -221,7 +213,6 @@ class Table : public MappedFile {
   }
 
  private:
-  // Common file/metadata/syllabary setup shared by the Build() overloads.
   bool BeginBuild(const Syllabary& syllabary,
                   size_t num_entries,
                   uint32_t dict_file_checksum);

@@ -6,21 +6,20 @@
 //
 #include <gtest/gtest.h>
 
-#include <cstring>
-#include <fstream>
-#include <iterator>
+#include <initializer_list>
 #include <memory>
-#include <vector>
 
 #include <rime/algo/syllabifier.h>
 #include <rime/dict/table.h>
 
 namespace {
 
-std::vector<char> ReadFile(const rime::path& path) {
-  std::ifstream file(path.c_str(), std::ios::binary);
-  return std::vector<char>((std::istreambuf_iterator<char>(file)),
-                           std::istreambuf_iterator<char>());
+void AddEntry(rime::CompactVocabulary* voc,
+              std::initializer_list<rime::SyllableId> code,
+              const char* text,
+              double weight = 1.0) {
+  ASSERT_TRUE(
+      rime::AppendCompactEntry(text, code.begin(), code.size(), weight, voc));
 }
 
 }  // namespace
@@ -32,9 +31,9 @@ class RimeTableTest : public ::testing::Test {
       table_ = std::make_unique<rime::Table>(rime::path{"table_test.bin"});
       table_->Remove();
       rime::Syllabary syll;
-      rime::Vocabulary voc;
+      rime::CompactVocabulary voc;
       PrepareSampleVocabulary(syll, voc);
-      ASSERT_TRUE(table_->Build(syll, voc, total_num_entries));
+      ASSERT_TRUE(table_->Build(syll, voc, voc.entries.size()));
       ASSERT_TRUE(table_->Save());
     }
     table_->Load();
@@ -42,10 +41,8 @@ class RimeTableTest : public ::testing::Test {
   void TearDown() override { table_->Close(); }
 
  protected:
-  static const int total_num_entries = 8;
-
   static void PrepareSampleVocabulary(rime::Syllabary& syll,
-                                      rime::Vocabulary& voc);
+                                      rime::CompactVocabulary& voc);
   static rime::string Text(const rime::TableAccessor& a) {
     return table_->GetEntryText(*a.entry());
   }
@@ -61,142 +58,6 @@ class InspectableTable : public rime::Table {
   bool has_builder() const { return bool(string_table_builder_); }
 };
 #endif
-
-TEST(TableBuilder, CompactSingleSyllableOutputMatchesVocabulary) {
-  auto compare_outputs = [](bool sort_by_weight, const char* suffix) {
-    const rime::path vocabulary_path{std::string("table_vocabulary_") + suffix +
-                                     ".bin"};
-    const rime::path compact_path{std::string("table_compact_") + suffix +
-                                  ".bin"};
-    rime::Table vocabulary_table(vocabulary_path);
-    rime::Table compact_table(compact_path);
-    vocabulary_table.Remove();
-    compact_table.Remove();
-
-    rime::Syllabary syllabary{"a", "b", "c"};
-    rime::Vocabulary vocabulary;
-    rime::Code a_code;
-    a_code.push_back(0);
-    rime::Code b_code;
-    b_code.push_back(1);
-    vocabulary[0].entries.push_back({"first", a_code, 1.0});
-    vocabulary[0].entries.push_back({"second", a_code, 2.0});
-    vocabulary[1].entries.push_back({"third", b_code, 3.0});
-    if (sort_by_weight)
-      vocabulary.SortHomophones();
-
-    // The same dictionary as a compact vocabulary: every code is one syllable
-    // long, and syllable 2 has no entries.
-    rime::CompactVocabulary compact;
-    auto add_compact_page = [&](rime::SyllableId syllable_id,
-                                const rime::ShortDictEntryList& entries) {
-      for (const auto& source : entries) {
-        rime::CompactEntry entry;
-        entry.text_offset = static_cast<uint32_t>(compact.text.size());
-        entry.text_length = static_cast<uint32_t>(source.text.size());
-        entry.code_offset = static_cast<uint32_t>(compact.codes.size());
-        entry.code_length = 1;
-        entry.weight = source.weight;
-        compact.codes.push_back(syllable_id);
-        compact.text.append(source.text);
-        compact.entries.push_back(entry);
-      }
-    };
-    add_compact_page(0, vocabulary[0].entries);
-    add_compact_page(1, vocabulary[1].entries);
-
-    EXPECT_TRUE(vocabulary_table.Build(syllabary, vocabulary, 3, 17));
-    EXPECT_TRUE(compact_table.Build(syllabary, compact, 3, 17));
-    EXPECT_TRUE(vocabulary_table.Save());
-    EXPECT_TRUE(compact_table.Save());
-    vocabulary_table.Close();
-    compact_table.Close();
-
-    EXPECT_EQ(ReadFile(vocabulary_path), ReadFile(compact_path));
-
-    vocabulary_table.Remove();
-    compact_table.Remove();
-  };
-  compare_outputs(false, "original");
-  compare_outputs(true, "sorted");
-}
-
-TEST(TableBuilder, CompactMultiSyllableOutputMatchesVocabulary) {
-  const rime::path vocabulary_path{"table_multi_vocabulary.bin"};
-  const rime::path compact_path{"table_multi_compact.bin"};
-  rime::Table vocabulary_table(vocabulary_path);
-  rime::Table compact_table(compact_path);
-  vocabulary_table.Remove();
-  compact_table.Remove();
-
-  rime::Syllabary syllabary{"0", "1", "2", "3", "4"};
-  rime::Vocabulary vocabulary;
-  rime::CompactVocabulary compact;
-
-  auto add_vocabulary_entry = [](rime::ShortDictEntryList* entries,
-                                 std::initializer_list<int> code,
-                                 const char* text, double weight = 1.0) {
-    rime::ShortDictEntry entry;
-    entry.code.assign(code.begin(), code.end());
-    entry.text = text;
-    entry.weight = weight;
-    entries->push_back(std::move(entry));
-  };
-  auto add_compact_entry = [&](std::initializer_list<int> code,
-                               const char* text, double weight = 1.0) {
-    rime::CompactEntry entry;
-    entry.text_offset = static_cast<uint32_t>(compact.text.size());
-    entry.text_length = static_cast<uint32_t>(std::strlen(text));
-    entry.code_offset = static_cast<uint32_t>(compact.codes.size());
-    compact.codes.insert(compact.codes.end(), code.begin(), code.end());
-    entry.code_length = static_cast<uint32_t>(code.size());
-    entry.weight = weight;
-    compact.text.append(text);
-    compact.entries.push_back(entry);
-  };
-
-  add_vocabulary_entry(&vocabulary[1].entries, {1}, "yi");
-  add_vocabulary_entry(&vocabulary[2].entries, {2}, "er");
-  add_vocabulary_entry(&vocabulary[2].entries, {2}, "liang");
-  add_vocabulary_entry(&vocabulary[2].entries, {2}, "lia");
-  add_vocabulary_entry(&vocabulary[3].entries, {3}, "san");
-  add_vocabulary_entry(&vocabulary[3].entries, {3}, "sa");
-
-  auto lv2 = rime::New<rime::Vocabulary>();
-  vocabulary[1].next_level = lv2;
-  auto lv3 = rime::New<rime::Vocabulary>();
-  (*lv2)[2].next_level = lv3;
-  add_vocabulary_entry(&(*lv3)[3].entries, {1, 2, 3}, "yi-er-san");
-  auto lv4 = rime::New<rime::Vocabulary>();
-  (*lv3)[3].next_level = lv4;
-  add_vocabulary_entry(&(*lv4)[-1].entries, {1, 2, 3, 4}, "yi-er-san-si");
-  add_vocabulary_entry(&(*lv4)[-1].entries, {1, 2, 3, 2, 1}, "yi-er-san-er-yi");
-
-  // The compact order is the table index order: first by the first three
-  // syllables, then exact-length entries before longer tail entries, then
-  // homophone order.
-  add_compact_entry({1}, "yi");
-  add_compact_entry({1, 2, 3}, "yi-er-san");
-  add_compact_entry({1, 2, 3, 4}, "yi-er-san-si");
-  add_compact_entry({1, 2, 3, 2, 1}, "yi-er-san-er-yi");
-  add_compact_entry({2}, "er");
-  add_compact_entry({2}, "liang");
-  add_compact_entry({2}, "lia");
-  add_compact_entry({3}, "san");
-  add_compact_entry({3}, "sa");
-
-  EXPECT_TRUE(vocabulary_table.Build(syllabary, vocabulary, 9, 17));
-  EXPECT_TRUE(compact_table.Build(syllabary, compact, 9, 17));
-  EXPECT_TRUE(vocabulary_table.Save());
-  EXPECT_TRUE(compact_table.Save());
-  vocabulary_table.Close();
-  compact_table.Close();
-
-  EXPECT_EQ(ReadFile(vocabulary_path), ReadFile(compact_path));
-
-  vocabulary_table.Remove();
-  compact_table.Remove();
-}
 
 TEST(TableBuilder, RejectsMalformedCompactVocabulary) {
   rime::Syllabary syllabary{"0"};
@@ -231,49 +92,24 @@ TEST(TableBuilder, RejectsMalformedCompactVocabulary) {
 }
 
 void RimeTableTest::PrepareSampleVocabulary(rime::Syllabary& syll,
-                                            rime::Vocabulary& voc) {
-  rime::ShortDictEntry d;
+                                            rime::CompactVocabulary& voc) {
   syll.insert("0");
   // no entries for '0', however
   syll.insert("1");
-  d.code.push_back(1);
-  d.text = "yi";
-  d.weight = 1.0;
-  voc[1].entries.push_back(d);
   syll.insert("2");
-  d.code.back() = 2;
-  d.text = "er";
-  voc[2].entries.push_back(d);
-  d.text = "liang";
-  voc[2].entries.push_back(d);
-  d.text = "lia";
-  voc[2].entries.push_back(d);
   syll.insert("3");
-  d.code.back() = 3;
-  d.text = "san";
-  voc[3].entries.push_back(d);
-  d.text = "sa";
-  voc[3].entries.push_back(d);
   syll.insert("4");
-  auto lv2 = rime::New<rime::Vocabulary>();
-  voc[1].next_level = lv2;
-  auto lv3 = rime::New<rime::Vocabulary>();
-  (*lv2)[2].next_level = lv3;
-  auto lv4 = rime::New<rime::Vocabulary>();
-  (*lv3)[3].next_level = lv4;
-  d.code.back() = 1;
-  d.code.push_back(2);
-  d.code.push_back(3);
-  d.text = "yi-er-san";
-  (*lv3)[3].entries.push_back(d);
-  d.code.push_back(4);
-  d.text = "yi-er-san-si";
-  (*lv4)[-1].entries.push_back(d);
-  d.code.resize(3);
-  d.code.push_back(2);
-  d.code.push_back(1);
-  d.text = "yi-er-san-er-yi";
-  (*lv4)[-1].entries.push_back(d);
+  // Table index order: sorted by the first three syllables, with exact-length
+  // entries before longer tail entries.
+  AddEntry(&voc, {1}, "yi");
+  AddEntry(&voc, {1, 2, 3}, "yi-er-san");
+  AddEntry(&voc, {1, 2, 3, 4}, "yi-er-san-si");
+  AddEntry(&voc, {1, 2, 3, 2, 1}, "yi-er-san-er-yi");
+  AddEntry(&voc, {2}, "er");
+  AddEntry(&voc, {2}, "liang");
+  AddEntry(&voc, {2}, "lia");
+  AddEntry(&voc, {3}, "san");
+  AddEntry(&voc, {3}, "sa");
 }
 
 TEST_F(RimeTableTest, IntegrityTest) {
@@ -287,18 +123,18 @@ TEST_F(RimeTableTest, BuilderReleasedAfterSuccessfulRetry) {
   InspectableTable table(rime::path{"table_retry_test.bin"});
   table.Remove();
   rime::Syllabary syll;
-  rime::Vocabulary voc;
+  rime::CompactVocabulary voc;
   PrepareSampleVocabulary(syll, voc);
 
-  auto tail = (*(*voc[1].next_level)[2].next_level)[3].next_level;
-  auto entries = std::move((*tail)[-1].entries);
-  tail->erase(-1);
-  EXPECT_FALSE(table.Build(syll, voc, total_num_entries));
+  // Trigger an index-build failure after BeginBuild() has created the builder.
+  const rime::SyllableId saved_syllable = voc.codes[0];
+  voc.codes[0] = static_cast<rime::SyllableId>(syll.size());
+  EXPECT_FALSE(table.Build(syll, voc, voc.entries.size()));
   EXPECT_TRUE(table.has_builder());
 
-  (*tail)[-1].entries = std::move(entries);
+  voc.codes[0] = saved_syllable;
   table.Remove();
-  ASSERT_TRUE(table.Build(syll, voc, total_num_entries));
+  ASSERT_TRUE(table.Build(syll, voc, voc.entries.size()));
   ASSERT_TRUE(table.Save());
   EXPECT_FALSE(table.has_builder());
   ASSERT_TRUE(table.Load());

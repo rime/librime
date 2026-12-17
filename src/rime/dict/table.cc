@@ -403,47 +403,6 @@ bool Table::FinishBuild() {
 }
 
 bool Table::Build(const Syllabary& syllabary,
-                  Vocabulary& vocabulary,
-                  size_t num_entries,
-                  uint32_t dict_file_checksum,
-                  bool release_vocabulary,
-                  const std::function<bool()>& on_vocabulary_indexed) {
-  const size_t num_syllables = syllabary.size();
-  if (!BeginBuild(syllabary, num_entries, dict_file_checksum))
-    return false;
-
-  // Compatibility path: keep the Vocabulary API, but build through the single
-  // compact index implementation.
-  CompactVocabulary compact;
-  if (!ConvertVocabulary(vocabulary, &compact)) {
-    LOG(ERROR) << "Error converting vocabulary to compact form.";
-    return false;
-  }
-
-  if (!ValidateCompactVocabulary(compact)) {
-    LOG(ERROR) << "Error validating the converted vocabulary.";
-    return false;
-  }
-
-  LOG(INFO) << "creating table index.";
-  index_ = BuildIndex(compact, num_syllables);
-  if (!index_) {
-    LOG(ERROR) << "Error creating table index.";
-    return false;
-  }
-  metadata_->index = index_;
-
-  // Callers may still read the vocabulary from the callback; the string table
-  // is built later, in Save().
-  if (on_vocabulary_indexed && !on_vocabulary_indexed())
-    return false;
-  if (release_vocabulary)
-    vocabulary.clear();
-
-  return true;
-}
-
-bool Table::Build(const Syllabary& syllabary,
                   const CompactVocabulary& entries,
                   size_t num_entries,
                   uint32_t dict_file_checksum) {

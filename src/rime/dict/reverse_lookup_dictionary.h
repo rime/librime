@@ -55,12 +55,6 @@ class ReverseDb : public MappedFile {
                       const CompactVocabulary& vocabulary,
                       const ReverseLookupTable& stems,
                       uint32_t dict_file_checksum);
-  // Compatibility overload for callers that still hold a Vocabulary.
-  RIME_DLL bool Build(DictSettings* settings,
-                      const Syllabary& syllabary,
-                      const Vocabulary& vocabulary,
-                      const ReverseLookupTable& stems,
-                      uint32_t dict_file_checksum);
   RIME_DLL bool Save();
 
   uint32_t dict_file_checksum() const;

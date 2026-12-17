@@ -290,17 +290,6 @@ bool ReverseDb::Build(DictSettings* settings,
   return true;
 }
 
-bool ReverseDb::Build(DictSettings* settings,
-                      const Syllabary& syllabary,
-                      const Vocabulary& vocabulary,
-                      const ReverseLookupTable& stems,
-                      uint32_t dict_file_checksum) {
-  CompactVocabulary compact;
-  if (!ConvertVocabulary(vocabulary, &compact))
-    return false;
-  return Build(settings, syllabary, compact, stems, dict_file_checksum);
-}
-
 bool ReverseDb::Save() {
   LOG(INFO) << "saving reverse file: " << file_path();
   return ShrinkToFit();

@@ -21,7 +21,6 @@ class ReverseDb;
 class DictSettings;
 class EditDistanceCorrector;
 class EntryCollector;
-class Vocabulary;
 class ResourceResolver;
 
 class DictCompiler {
