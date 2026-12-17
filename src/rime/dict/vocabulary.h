@@ -35,17 +35,6 @@ class Code : public vector<SyllableId> {
   string ToString() const;
 };
 
-struct ShortDictEntry {
-  string text;
-  Code code;  // multi-syllable code from prism
-  double weight = 0.0;
-
-  ShortDictEntry() = default;
-  ShortDictEntry(const string& t, const Code& c, double w)
-      : text(t), code(c), weight(w) {}
-  bool operator<(const ShortDictEntry& other) const;
-};
-
 struct DictEntry {
   string text;
   string comment;
@@ -60,7 +49,6 @@ struct DictEntry {
   unsigned int matching_code_size = 0;
 
   DictEntry() = default;
-  ShortDictEntry ToShort() const { return {text, code, weight}; }
   bool IsExactMatch() const {
     return matching_code_size == 0 ||
            static_cast<size_t>(matching_code_size) == code.size();
@@ -70,12 +58,6 @@ struct DictEntry {
            static_cast<size_t>(matching_code_size) < code.size();
   }
   bool operator<(const DictEntry& other) const;
-};
-
-class ShortDictEntryList : public vector<ShortDictEntry> {
- public:
-  void Sort();
-  void SortRange(size_t start, size_t count);
 };
 
 class DictEntryList : public vector<of<DictEntry>> {
@@ -93,19 +75,6 @@ class RIME_DLL DictEntryFilterBinder {
 
  protected:
   DictEntryFilter filter_;
-};
-
-class Vocabulary;
-
-struct VocabularyPage {
-  ShortDictEntryList entries;
-  an<Vocabulary> next_level;
-};
-
-class Vocabulary : public map<int, VocabularyPage> {
- public:
-  ShortDictEntryList* LocateEntries(const Code& code);
-  RIME_DLL void SortHomophones();
 };
 
 // word -> { code, ... }
