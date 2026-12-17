@@ -13,7 +13,6 @@
 
 #include <rime/common.h>
 #include <rime/component.h>
-#include <rime/dict/compact_entries.h>
 #include <rime/dict/db_pool.h>
 #include <rime/dict/mapped_file.h>
 #include <rime/dict/string_table.h>
@@ -48,11 +47,11 @@ class ReverseDb : public MappedFile {
   RIME_DLL bool Lookup(const string& text, string* result);
 
   // Builds the reverse lookup table from the single-syllable entries of the
-  // compact vocabulary. The vocabulary is not consumed, so the caller may keep
-  // it for the table build.
+  // vocabulary. The vocabulary is not consumed, so the caller may keep it for
+  // the table build.
   RIME_DLL bool Build(DictSettings* settings,
                       const Syllabary& syllabary,
-                      const CompactVocabulary& vocabulary,
+                      const Vocabulary& vocabulary,
                       const ReverseLookupTable& stems,
                       uint32_t dict_file_checksum);
   RIME_DLL bool Save();

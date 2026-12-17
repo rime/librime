@@ -31,7 +31,7 @@ namespace rime {
 namespace {
 
 // Receives the vocabulary before the table build releases it.
-using OnVocabularyReady = std::function<bool(const CompactVocabulary&)>;
+using OnVocabularyReady = std::function<bool(const Vocabulary&)>;
 
 void BuildSyllableIdMap(const Syllabary& syllabary,
                         map<string, SyllableId, std::less<>>* syllable_to_id) {
@@ -53,23 +53,22 @@ bool GetSyllableId(const map<string, SyllableId, std::less<>>& syllable_to_id,
   return true;
 }
 
-double GetCompactWeight(double weight) {
+double GetEntryWeight(double weight) {
   return log(weight > 0 ? weight : DBL_EPSILON);
 }
 
-bool FillCompactVocabulary(
-    EntryCollector& collector,
-    const map<string, SyllableId, std::less<>>& syllable_to_id,
-    CompactVocabulary* compact) {
-  compact->text.reserve(collector.total_text_bytes);
-  compact->entries.reserve(collector.entries.size());
+bool FillVocabulary(EntryCollector& collector,
+                    const map<string, SyllableId, std::less<>>& syllable_to_id,
+                    Vocabulary* vocabulary) {
+  vocabulary->text.reserve(collector.total_text_bytes);
+  vocabulary->entries.reserve(collector.entries.size());
   size_t code_count = 0;
   for (const auto& entry : collector.entries)
     code_count += 1 + std::count(entry.code.begin(), entry.code.end(), ' ');
-  compact->codes.reserve(code_count);
+  vocabulary->codes.reserve(code_count);
 
   // Consume collected entries from the front so the deque can release its
-  // memory while the compact vocabulary grows.
+  // memory while the vocabulary grows.
   vector<SyllableId> code;
   while (!collector.entries.empty()) {
     auto& entry = collector.entries.front();
@@ -81,8 +80,8 @@ bool FillCompactVocabulary(
         return false;
       code.push_back(syllable_id);
     }
-    if (!AppendCompactEntry(entry.text, code.data(), code.size(),
-                            GetCompactWeight(entry.weight), compact)) {
+    if (!vocabulary->AddEntry(entry.text, code.data(), code.size(),
+                              GetEntryWeight(entry.weight))) {
       return false;
     }
     collector.entries.pop_front();
@@ -90,13 +89,14 @@ bool FillCompactVocabulary(
   return true;
 }
 
-void SortCompactVocabulary(DictSettings* settings, CompactVocabulary* compact) {
+void SortVocabulary(DictSettings* settings, Vocabulary* vocabulary) {
   const bool sort_by_weight = settings->sort_order() != "original";
   std::stable_sort(
-      compact->entries.begin(), compact->entries.end(),
-      [&, sort_by_weight](const CompactEntry& a, const CompactEntry& b) {
-        const SyllableId* a_code = compact->code_of(a);
-        const SyllableId* b_code = compact->code_of(b);
+      vocabulary->entries.begin(), vocabulary->entries.end(),
+      [&, sort_by_weight](const Vocabulary::Entry& a,
+                          const Vocabulary::Entry& b) {
+        const SyllableId* a_code = vocabulary->code_of(a);
+        const SyllableId* b_code = vocabulary->code_of(b);
         const size_t a_prefix =
             std::min<size_t>(a.code_length, Code::kIndexCodeMaxLength);
         const size_t b_prefix =
@@ -121,17 +121,17 @@ void SortCompactVocabulary(DictSettings* settings, CompactVocabulary* compact) {
 
 // Builds the table from the collected entries, letting the caller use the
 // vocabulary before the table build releases it.
-bool BuildCompactTable(Table* table,
-                       EntryCollector& collector,
-                       DictSettings* settings,
-                       uint32_t dict_file_checksum,
-                       const OnVocabularyReady& on_vocabulary_ready) {
+bool CompileTable(Table* table,
+                  EntryCollector& collector,
+                  DictSettings* settings,
+                  uint32_t dict_file_checksum,
+                  const OnVocabularyReady& on_vocabulary_ready) {
   map<string, SyllableId, std::less<>> syllable_to_id;
   BuildSyllableIdMap(collector.syllabary, &syllable_to_id);
-  CompactVocabulary vocabulary;
-  if (!FillCompactVocabulary(collector, syllable_to_id, &vocabulary))
+  Vocabulary vocabulary;
+  if (!FillVocabulary(collector, syllable_to_id, &vocabulary))
     return false;
-  SortCompactVocabulary(settings, &vocabulary);
+  SortVocabulary(settings, &vocabulary);
   // The table build releases the vocabulary before building the string table,
   // so anything else that needs the entries runs first.
   if (on_vocabulary_ready && !on_vocabulary_ready(vocabulary))
@@ -143,7 +143,7 @@ bool BuildCompactTable(Table* table,
   }
   // Save() builds the string table, the memory peak of a compile, so release
   // the vocabulary now.
-  vocabulary = CompactVocabulary{};
+  vocabulary = Vocabulary{};
   return table->Save();
 }
 
@@ -366,18 +366,18 @@ bool DictCompiler::BuildTable(int table_index,
   const bool primary_table = (table_index == 0);
   OnVocabularyReady on_vocabulary_ready;
   if (primary_table) {
-    on_vocabulary_ready = [&](const CompactVocabulary& vocabulary) {
+    on_vocabulary_ready = [&](const Vocabulary& vocabulary) {
       return BuildReverseDb(settings, collector.syllabary, vocabulary,
                             collector.stems, dict_file_checksum);
     };
   }
-  return BuildCompactTable(table.get(), collector, settings, dict_file_checksum,
-                           on_vocabulary_ready);
+  return CompileTable(table.get(), collector, settings, dict_file_checksum,
+                      on_vocabulary_ready);
 }
 
 bool DictCompiler::BuildReverseDb(DictSettings* settings,
                                   const Syllabary& syllabary,
-                                  const CompactVocabulary& vocabulary,
+                                  const Vocabulary& vocabulary,
                                   const ReverseLookupTable& stems,
                                   uint32_t dict_file_checksum) {
   // build .reverse.bin

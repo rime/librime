@@ -98,7 +98,7 @@ bool ReverseDb::Lookup(const string& text, string* result) {
 
 bool ReverseDb::Build(DictSettings* settings,
                       const Syllabary& syllabary,
-                      const CompactVocabulary& vocabulary,
+                      const Vocabulary& vocabulary,
                       const ReverseLookupTable& stems,
                       uint32_t dict_file_checksum) {
   LOG(INFO) << "building reversedb...";
@@ -113,7 +113,7 @@ bool ReverseDb::Build(DictSettings* settings,
     LOG(ERROR) << "too many entries for the reverse lookup table.";
     return false;
   }
-  const auto is_single_syllable = [](const CompactEntry& entry) {
+  const auto is_single_syllable = [](const Vocabulary::Entry& entry) {
     return entry.code_length == 1;
   };
   vector<uint32_t> order;
@@ -135,7 +135,7 @@ bool ReverseDb::Build(DictSettings* settings,
 
   // The loops below walk the entries in reverse lookup order, not in table
   // order.
-  const auto ordered_entry = [&](size_t k) -> const CompactEntry& {
+  const auto ordered_entry = [&](size_t k) -> const Vocabulary::Entry& {
     return vocabulary.entries[order[k]];
   };
   const auto ordered_text = [&](size_t k) {

@@ -403,10 +403,10 @@ bool Table::FinishBuild() {
 }
 
 bool Table::Build(const Syllabary& syllabary,
-                  const CompactVocabulary& entries,
+                  const Vocabulary& entries,
                   size_t num_entries,
                   uint32_t dict_file_checksum) {
-  if (!ValidateCompactVocabulary(entries))
+  if (!entries.Validate())
     return false;
   const size_t num_syllables = syllabary.size();
   if (!BeginBuild(syllabary, num_entries, dict_file_checksum))
@@ -422,13 +422,13 @@ bool Table::Build(const Syllabary& syllabary,
   return true;
 }
 
-table::Index* Table::BuildIndex(const CompactVocabulary& entries,
+table::Index* Table::BuildIndex(const Vocabulary& entries,
                                 size_t num_syllables) {
   return reinterpret_cast<table::Index*>(
       BuildHeadIndex(entries, num_syllables));
 }
 
-table::HeadIndex* Table::BuildHeadIndex(const CompactVocabulary& entries,
+table::HeadIndex* Table::BuildHeadIndex(const Vocabulary& entries,
                                         size_t num_syllables) {
   auto* index = CreateArray<table::HeadIndexNode>(num_syllables);
   if (!index)
@@ -439,8 +439,7 @@ table::HeadIndex* Table::BuildHeadIndex(const CompactVocabulary& entries,
     const auto& first = entries.entries[begin];
     const SyllableId syllable_id = entries.codes[first.code_offset];
     if (syllable_id < 0 || static_cast<size_t>(syllable_id) >= num_syllables) {
-      LOG(ERROR) << "invalid syllable id in compact vocabulary: "
-                 << syllable_id;
+      LOG(ERROR) << "invalid syllable id in vocabulary: " << syllable_id;
       return nullptr;
     }
 
@@ -471,12 +470,12 @@ table::HeadIndex* Table::BuildHeadIndex(const CompactVocabulary& entries,
   return index;
 }
 
-table::TrunkIndex* Table::BuildTrunkIndex(const CompactVocabulary& entries,
+table::TrunkIndex* Table::BuildTrunkIndex(const Vocabulary& entries,
                                           size_t begin,
                                           size_t end,
                                           size_t depth) {
   if (begin >= end) {
-    LOG(ERROR) << "empty range for compact table trunk.";
+    LOG(ERROR) << "empty range for table trunk.";
     return nullptr;
   }
 
@@ -484,7 +483,7 @@ table::TrunkIndex* Table::BuildTrunkIndex(const CompactVocabulary& entries,
   for (size_t i = begin; i < end;) {
     const auto& entry = entries.entries[i];
     if (entry.code_length <= depth) {
-      LOG(ERROR) << "code too short in compact vocabulary.";
+      LOG(ERROR) << "code too short in vocabulary.";
       return nullptr;
     }
     const SyllableId key = entries.codes[entry.code_offset + depth];
@@ -548,11 +547,11 @@ table::TrunkIndex* Table::BuildTrunkIndex(const CompactVocabulary& entries,
   return index;
 }
 
-table::TailIndex* Table::BuildTailIndex(const CompactVocabulary& entries,
+table::TailIndex* Table::BuildTailIndex(const Vocabulary& entries,
                                         size_t begin,
                                         size_t end) {
   if (begin >= end) {
-    LOG(ERROR) << "empty range for compact table tail.";
+    LOG(ERROR) << "empty range for table tail.";
     return nullptr;
   }
 
@@ -585,7 +584,7 @@ table::TailIndex* Table::BuildTailIndex(const CompactVocabulary& entries,
   return index;
 }
 
-bool Table::BuildEntryList(const CompactVocabulary& src,
+bool Table::BuildEntryList(const Vocabulary& src,
                            size_t begin,
                            size_t end,
                            List<table::Entry>* dest) {
@@ -605,8 +604,8 @@ bool Table::BuildEntryList(const CompactVocabulary& src,
   return true;
 }
 
-bool Table::BuildEntry(const CompactVocabulary& src,
-                       const CompactEntry& entry,
+bool Table::BuildEntry(const Vocabulary& src,
+                       const Vocabulary::Entry& entry,
                        table::Entry* dest) {
   if (!dest)
     return false;

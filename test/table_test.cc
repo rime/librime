@@ -14,12 +14,11 @@
 
 namespace {
 
-void AddEntry(rime::CompactVocabulary* voc,
+void AddEntry(rime::Vocabulary* voc,
               std::initializer_list<rime::SyllableId> code,
               const char* text,
               double weight = 1.0) {
-  ASSERT_TRUE(
-      rime::AppendCompactEntry(text, code.begin(), code.size(), weight, voc));
+  ASSERT_TRUE(voc->AddEntry(text, code.begin(), code.size(), weight));
 }
 
 }  // namespace
@@ -31,7 +30,7 @@ class RimeTableTest : public ::testing::Test {
       table_ = std::make_unique<rime::Table>(rime::path{"table_test.bin"});
       table_->Remove();
       rime::Syllabary syll;
-      rime::CompactVocabulary voc;
+      rime::Vocabulary voc;
       PrepareSampleVocabulary(syll, voc);
       ASSERT_TRUE(table_->Build(syll, voc, voc.entries.size()));
       ASSERT_TRUE(table_->Save());
@@ -42,7 +41,7 @@ class RimeTableTest : public ::testing::Test {
 
  protected:
   static void PrepareSampleVocabulary(rime::Syllabary& syll,
-                                      rime::CompactVocabulary& voc);
+                                      rime::Vocabulary& voc);
   static rime::string Text(const rime::TableAccessor& a) {
     return table_->GetEntryText(*a.entry());
   }
@@ -59,40 +58,40 @@ class InspectableTable : public rime::Table {
 };
 #endif
 
-TEST(TableBuilder, RejectsMalformedCompactVocabulary) {
+TEST(TableBuilder, RejectsMalformedVocabulary) {
   rime::Syllabary syllabary{"0"};
   rime::Table table(rime::path{"table_malformed.bin"});
   table.Remove();
 
   auto make_vocabulary = [] {
-    rime::CompactVocabulary compact;
-    compact.text = "ab";
-    compact.codes = {0};
-    rime::CompactEntry entry;
+    rime::Vocabulary voc;
+    voc.text = "ab";
+    voc.codes = {0};
+    rime::Vocabulary::Entry entry;
     entry.text_length = 1;
     entry.code_length = 1;
     entry.weight = 1.0;
-    compact.entries.push_back(entry);
-    return compact;
+    voc.entries.push_back(entry);
+    return voc;
   };
 
-  auto compact = make_vocabulary();
-  compact.entries[0].text_offset = 2;  // past the text blob
-  EXPECT_FALSE(table.Build(syllabary, compact, 1));
+  auto voc = make_vocabulary();
+  voc.entries[0].text_offset = 2;  // past the text blob
+  EXPECT_FALSE(table.Build(syllabary, voc, 1));
 
-  compact = make_vocabulary();
-  compact.entries[0].code_offset = 1;  // past the code blob
-  EXPECT_FALSE(table.Build(syllabary, compact, 1));
+  voc = make_vocabulary();
+  voc.entries[0].code_offset = 1;  // past the code blob
+  EXPECT_FALSE(table.Build(syllabary, voc, 1));
 
-  compact = make_vocabulary();
-  compact.entries[0].code_length = 0;  // empty code
-  EXPECT_FALSE(table.Build(syllabary, compact, 1));
+  voc = make_vocabulary();
+  voc.entries[0].code_length = 0;  // empty code
+  EXPECT_FALSE(table.Build(syllabary, voc, 1));
 
   table.Remove();
 }
 
 void RimeTableTest::PrepareSampleVocabulary(rime::Syllabary& syll,
-                                            rime::CompactVocabulary& voc) {
+                                            rime::Vocabulary& voc) {
   syll.insert("0");
   // no entries for '0', however
   syll.insert("1");
@@ -123,7 +122,7 @@ TEST_F(RimeTableTest, BuilderReleasedAfterSuccessfulRetry) {
   InspectableTable table(rime::path{"table_retry_test.bin"});
   table.Remove();
   rime::Syllabary syll;
-  rime::CompactVocabulary voc;
+  rime::Vocabulary voc;
   PrepareSampleVocabulary(syll, voc);
 
   // Trigger an index-build failure after BeginBuild() has created the builder.

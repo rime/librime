@@ -11,7 +11,6 @@
 #include <cstring>
 
 #include <rime/common.h>
-#include <rime/dict/compact_entries.h>
 #include <rime/dict/mapped_file.h>
 #include <rime/dict/string_table.h>
 #include <rime/dict/vocabulary.h>
@@ -190,10 +189,10 @@ class Table : public MappedFile {
   RIME_DLL bool Load();
   // Builds the string table and writes the file.
   RIME_DLL bool Save();
-  // Builds the table index from the compact vocabulary. The string table is
-  // built in Save(), so the caller may release the vocabulary in between.
+  // Builds the table index from the vocabulary. The string table is built in
+  // Save(), so the caller may release the vocabulary in between.
   RIME_DLL bool Build(const Syllabary& syllabary,
-                      const CompactVocabulary& entries,
+                      const Vocabulary& entries,
                       size_t num_entries,
                       uint32_t dict_file_checksum = 0);
 
@@ -217,23 +216,22 @@ class Table : public MappedFile {
                   size_t num_entries,
                   uint32_t dict_file_checksum);
   bool FinishBuild();
-  table::Index* BuildIndex(const CompactVocabulary& entries,
-                           size_t num_syllables);
-  table::HeadIndex* BuildHeadIndex(const CompactVocabulary& entries,
+  table::Index* BuildIndex(const Vocabulary& entries, size_t num_syllables);
+  table::HeadIndex* BuildHeadIndex(const Vocabulary& entries,
                                    size_t num_syllables);
-  table::TrunkIndex* BuildTrunkIndex(const CompactVocabulary& entries,
+  table::TrunkIndex* BuildTrunkIndex(const Vocabulary& entries,
                                      size_t begin,
                                      size_t end,
                                      size_t depth);
-  table::TailIndex* BuildTailIndex(const CompactVocabulary& entries,
+  table::TailIndex* BuildTailIndex(const Vocabulary& entries,
                                    size_t begin,
                                    size_t end);
-  bool BuildEntryList(const CompactVocabulary& src,
+  bool BuildEntryList(const Vocabulary& src,
                       size_t begin,
                       size_t end,
                       List<table::Entry>* dest);
-  bool BuildEntry(const CompactVocabulary& src,
-                  const CompactEntry& entry,
+  bool BuildEntry(const Vocabulary& src,
+                  const Vocabulary::Entry& entry,
                   table::Entry* dest);
 
   string GetString(const table::StringType& x);
