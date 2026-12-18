@@ -1,0 +1,26 @@
+# encoding: utf-8
+schema:
+  schema_id: exact_sentence_test
+  name: Exact sentence test
+  version: "1"
+menu:
+  page_size: 2
+engine:
+  processors: [speller, selector, express_editor]
+  segmentors: [abc_segmentor, fallback_segmentor]
+  translators: [script_translator]
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyz
+  delimiter: " '"
+  algebra:
+    - fuzz/^qian$/cian/
+    - fuzz/^zhai$/zai/
+translator:
+  dictionary: exact_sentence_test
+  enable_completion: false
+  enable_user_dict: false
+  max_homophones: 7
+  max_sentences: 2
+  enable_exact_sentence: true
+grammar:
+  language: exact_sentence_test
