@@ -11,19 +11,10 @@ on:
         type: string
 jobs:
   build:
-    runs-on: ${{ matrix.runs-on }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runs-on: [macos-26-intel, macos-26]
-        include:
-          - runs-on: macos-26-intel
-            create-distributable: false
-          - runs-on: macos-26
-            create-distributable: true
-            build_variant: universal
+    runs-on: macos-26
     env:
       BOOST_ROOT: ${{ github.workspace }}/deps/boost
+      BUILD_UNIVERSAL: 1
       RIME_PLUGINS: ${{ inputs.rime_plugins }}
     steps:
       - name: Checkout last commit
@@ -37,11 +28,6 @@ jobs:
           brew install ninja
           echo "CMAKE_GENERATOR=Ninja"  >> $GITHUB_ENV
           echo git_ref_name="$(git describe --always)" >> $GITHUB_ENV
-
-      - name: Configure build variant
-        if: matrix.build_variant == 'universal'
-        run: |
-          echo BUILD_UNIVERSAL=1 >> $GITHUB_ENV
 
       - name: Install Boost
         run: ./install-boost.sh
@@ -58,7 +44,7 @@ jobs:
             include
             lib
             share
-          key: ${{ runner.os }}-${{ matrix.build_variant || runner.arch }}-deps-${{ hashFiles('submodule-status') }}
+          key: ${{ runner.os }}-universal-deps-${{ hashFiles('submodule-status') }}
 
       - name: Build dependencies
         if: steps.cache-deps.outputs.cache-hit != 'true'
@@ -71,20 +57,18 @@ jobs:
         run: make test
 
       - name: Create distributable
-        if: matrix.create-distributable
         run: |
           make install
-          tar -cjvf rime-${{ env.git_ref_name }}-${{ runner.os }}-${{ matrix.build_variant || runner.arch }}.tar.bz2 \
+          tar -cjvf rime-${{ env.git_ref_name }}-${{ runner.os }}-universal.tar.bz2 \
           dist version-info.txt
-          tar -cjvf rime-deps-${{ env.git_ref_name }}-${{ runner.os }}-${{ matrix.build_variant || runner.arch }}.tar.bz2 \
+          tar -cjvf rime-deps-${{ env.git_ref_name }}-${{ runner.os }}-universal.tar.bz2 \
           --exclude '*/.placeholder' \
           bin include lib share
 
       - name: Upload artifacts
-        if: matrix.create-distributable
         uses: actions/upload-artifact@v7
         with:
-          name: artifact-${{ runner.os }}-${{ matrix.build_variant || runner.arch }}
+          name: artifact-${{ runner.os }}-universal
           path: |
-            rime-${{ env.git_ref_name }}-${{ runner.os }}-${{ matrix.build_variant || runner.arch }}.tar.bz2
-            rime-deps-${{ env.git_ref_name }}-${{ runner.os }}-${{ matrix.build_variant || runner.arch }}.tar.bz2
+            rime-${{ env.git_ref_name }}-${{ runner.os }}-universal.tar.bz2
+            rime-deps-${{ env.git_ref_name }}-${{ runner.os }}-universal.tar.bz2
