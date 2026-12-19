@@ -414,7 +414,7 @@ void WriteJson(const std::string& path,
     return;
   }
   out << "{\n";
-  out << "  \"schema\": \"" << opts.schema << "\",\n";
+  out << R"(  "schema": ")" << opts.schema << "\",\n";
   out << "  \"sequences\": " << sequences << ",\n";
   out << "  \"repeat\": " << opts.repeat << ",\n";
   out << "  \"keys\": " << stats.all.size() << ",\n";
@@ -425,7 +425,7 @@ void WriteJson(const std::string& path,
   out << "  \"measured_s\": " << timings.measured_s << ",\n";
   out << "  \"peak_rss_mb\": " << static_cast<double>(PeakRssKb()) / 1024.0
       << ",\n";
-  out << "  \"latency_us\": {\"mean\": " << Mean(stats.all)
+  out << R"(  "latency_us": {"mean": )" << Mean(stats.all)
       << ", \"p50\": " << Percentile(stats.all, 50)
       << ", \"p90\": " << Percentile(stats.all, 90)
       << ", \"p95\": " << Percentile(stats.all, 95)
