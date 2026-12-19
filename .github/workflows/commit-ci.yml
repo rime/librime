@@ -18,14 +18,9 @@ jobs:
     steps:
       - name: Checkout last commit
         uses: actions/checkout@v7
-        with:
-          submodules: true
 
-      - name: Install clang tools
+      - name: Install clang-format
         run: ./action-install-clang-tools.sh
-
-      - name: Install build dependencies
-        run: ./action-install-linux.sh
 
       - name: Format Check
         run: make clang-format-lint
