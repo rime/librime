@@ -59,24 +59,44 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: read
     steps:
       - name: Checkout last commit
         uses: actions/checkout@v7
 
-      - name: Build changelog
+      - name: Extract changelog
         if: ${{ github.ref_type == 'tag' }}
-        id: build_changelog
-        uses: mikepenz/release-changelog-builder-action@v6
-        with:
-          commitMode: true
-          configurationJson: |
-            {
-              "template": "Change log from #{{FROM_TAG}} to #{{TO_TAG}}: #{{RELEASE_DIFF}}\n#{{UNCATEGORIZED}}",
-              "pr_template": "- [#{{MERGE_SHA}}] - #{{TITLE}}"
-            }
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        id: extract_changelog
+        run: |
+          python3 - "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          import os, re, sys
+
+          version, out_path = sys.argv[1], sys.argv[2]
+          with open("CHANGELOG.md", encoding="utf-8") as f:
+              lines = f.readlines()
+
+          header_re = re.compile(rf"^##? \[?{re.escape(version)}\]?(?:\s|\(|$)")
+          next_section_re = re.compile(r"^(?:<a name=|##? )")
+
+          body = []
+          in_section = False
+          for line in lines:
+              if not in_section:
+                  if header_re.match(line):
+                      in_section = True
+                  continue
+              if next_section_re.match(line):
+                  break
+              body.append(line)
+
+          text = "".join(body).strip()
+          if text:
+              with open(out_path, "w", encoding="utf-8") as f:
+                  f.write(text + "\n")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write(f"path={out_path}\n")
+          else:
+              print(f"::warning::No changelog entry found for {version} in CHANGELOG.md")
+          EOF
 
       - name: Remove previous nightly release
         if: ${{ github.ref_type != 'tag' }}
@@ -110,6 +130,7 @@ jobs:
           draft: true
           name: librime ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
-          body: ${{ steps.build_changelog.outputs.changelog }}
+          body_path: ${{ steps.extract_changelog.outputs.path }}
+          generate_release_notes: ${{ steps.extract_changelog.outputs.path == '' }}
           files: |
             artifact/*

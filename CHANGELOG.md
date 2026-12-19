@@ -74,7 +74,7 @@
 - 清理老舊代碼 (8b45ab2)
 - clang tidy fix (51290d6)
 
-**Full Changelog**: https://github.com/rime/squirrel/compare/1.18.0...1.19.0
+**Full Changelog**: https://github.com/rime/librime/compare/1.18.0...1.19.0
 
 <a name="1.18.0"></a>
 ## 1.18.0 (2026-11-25)
@@ -196,7 +196,7 @@
 - pacify compiler warnings (#1278) (02f61a4)
 - mute compiler warnings (f71eac9)
 
-**Full Changelog**: https://github.com/rime/squirrel/compare/1.17.0...1.18.0
+**Full Changelog**: https://github.com/rime/librime/compare/1.17.0...1.18.0
 
 <a name="1.17.0"></a>
 ## 1.17.0 (2026-06-05)
@@ -214,7 +214,7 @@
 - make multiple sentences (d32cd32)
 - allow multiple sentence candidates (9422ca7)
 
-**Full Changelog**: https://github.com/rime/squirrel/compare/1.16.1...1.17.0
+**Full Changelog**: https://github.com/rime/librime/compare/1.16.1...1.17.0
 
 <a name="1.16.1"></a>
 ## 1.16.1 (2026-01-20)
@@ -230,7 +230,7 @@
 - include <algorithm> for std::{max,min} (793b6a0)
 - clangd lsp integration (#1125) (caa2233)
 
-**Full Changelog**: https://github.com/rime/squirrel/compare/1.16.0...1.16.1
+**Full Changelog**: https://github.com/rime/librime/compare/1.16.0...1.16.1
 
 <a name="1.16.0"></a>
 # [1.16.0](https://github.com/rime/librime/compare/1.15.0...1.16.0) (2026-01-06)
