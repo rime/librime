@@ -1,3 +1,81 @@
+<a name="1.19.0"></a>
+## 1.19.0 (2026-12-19)
+
+### Bug 修復 | Bug Fixes
+- add no_logging build target (1e3ac19)
+- align MARISA images to 8 bytes (668b2df)
+- store customize_bool values as booleans (51d3ca8)
+- keep syllabary intact when packing is skipped (10449ba)
+- forward-declare Ticket and Segment in memory.h (ee1e17d)
+- table_translator sort candidate list merged by prism mapping (#1296) (0583da3)
+- write stderr through the Win32 handle on Windows (4e1f191)
+- link liblog for logging on Android (83cb941)
+- send only the message text to logcat on Android (fa51c1f)
+- report flush failures instead of swallowing them (f28b623)
+- potential race condition (6149619)
+- keep learning ticks and undo consistent across sessions (7dc0efb)
+- make headers self-contained and document include order (c11a4bc)
+- ODR violation due to RimeRegisterModule (940d92c)
+- high latency due to load failure (#1316) (64c3d4f)
+
+### 主要功能更新 | Major Updates
+- skip learning when private_mode is on (d5fbb87)
+- replace spdlog with a built-in log facade (0000e22)
+- add CacheDb<>, a storage-level cache of db records (96c8b3b)
+- add Spans::vertices() (12a8cdf)
+- add rime_bench runtime benchmark (0825706)
+
+### 性能優化 | Performance
+- accept string_view in dictionary lookups (a814a3f)
+- cut string allocations in deployment and typing (c9300d8)
+- rewrite script encoder around reusable buffers (d029b7f)
+- cache user dbs in memory with CachedLevelDb (9deaec2)
+- unify table builds on one compact vocabulary (d672cac)
+- build the syllable graph from flat containers (36929e4)
+- keep table query state inline (e53a768)
+
+### 構建 | Build
+- rename target no-logging (3220db8)
+- modernize top-level CMake configuration (07c4307)
+- add imported targets to find modules (fa8cb1f)
+- simplify library source discovery and target rules (3dd7e76)
+- modernize tools, tests and sample build rules (d5fb48f)
+- raise minimum Boost to 1.83 (ecc42fd)
+- add clang-tidy config and make targets (a5c34b9)
+- gate pull requests on clang-format and clang-tidy (752025e)
+- mark bundled include dir as system headers (c53df3e)
+
+### 樣式 | Style
+- group includes by category with blank-line separators (07c5f3f)
+- enable clang-format include sorting (5ab2f23)
+
+### 測試 | Testing
+- fix a spurious error when ALSO_LOG_TO_STDERR (aa27c09)
+
+### 重構 | Refactor
+- create log files lazily (01cb96f)
+- add time to log file names (492eec0)
+- apply clang-tidy fixes in core sources (d0965da)
+- apply clang-tidy fixes in dictionary sources (0dfc90d)
+- apply clang-tidy fixes in gear sources (3f38ee3)
+- apply clang-tidy fixes in tests, tools and samples (9f5229f)
+- remove all NOLINT suppressions (dabb903)
+- restore unused parameter names as inline comments (8f7c945)
+- remove redundant casts on fs::remove (a84e5ac)
+- avoid substring temporaries (3a0f903)
+- address log facade review comments (3c1fe5a)
+- CompactVocabulary 繼任 Vocabulary 類型 (bffbe70)
+
+### 雜項 | Miscellaneous
+- DLL export ReverseDb members for testing (66a98ce)
+- ignore clang-tidy build directory (5da01a3)
+- remove clang-tidy-lint from CI (7c4a6c8)
+- 清理老舊代碼 (c5da10e)
+- 清理老舊代碼 (8b45ab2)
+- clang tidy fix (51290d6)
+
+**Full Changelog**: https://github.com/rime/squirrel/compare/1.18.0...1.19.0
+
 <a name="1.18.0"></a>
 ## 1.18.0 (2026-11-25)
 
