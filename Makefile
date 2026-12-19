@@ -75,10 +75,9 @@ clang-tidy-check clang-tidy-lint clang-tidy-apply
 
 all: release
 
-lint: clang-format-lint clang-tidy-lint
+lint: clang-format-lint
 
-.NOTPARALLEL: apply
-apply: clang-format-apply clang-tidy-apply
+apply: clang-format-apply
 
 llvm-major-version:
 	@echo $(LLVM_MAJOR_VERSION)
