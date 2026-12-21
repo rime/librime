@@ -181,15 +181,17 @@ Config* ConfigComponentBase::Create(const string& file_name) {
 
 an<ConfigData> ConfigComponentBase::GetConfigData(const string& file_name) {
   auto config_id = resource_resolver_->ToResourceId(file_name);
+  // held while loading, so that threads share one copy of the config data
+  std::lock_guard<std::mutex> lock(cache_mutex_);
   // keep a weak reference to the shared config data in the component
   weak<ConfigData>& wp(cache_[config_id]);
-  if (wp.expired()) {  // create a new copy and load it
-    auto data = LoadConfig(config_id);
-    wp = data;
+  // obtain the shared copy; the last owner may release it at any time
+  if (auto data = wp.lock())
     return data;
-  }
-  // obtain the shared copy
-  return wp.lock();
+  // create a new copy and load it
+  auto data = LoadConfig(config_id);
+  wp = data;
+  return data;
 }
 
 an<ConfigData> ConfigLoader::LoadConfig(ResourceResolver* resource_resolver,
