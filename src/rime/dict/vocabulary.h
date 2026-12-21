@@ -26,7 +26,7 @@ class Code : public vector<SyllableId> {
   Code(const Code::const_iterator& begin, const Code::const_iterator& end)
       : vector<SyllableId>(begin, end) {}
 
-  static const size_t kIndexCodeMaxLength = 3;
+  static constexpr size_t kIndexCodeMaxLength = 3;
 
   bool operator<(const Code& other) const;
   bool operator==(const Code& other) const;
