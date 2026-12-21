@@ -45,6 +45,10 @@ jobs:
     needs: lint
     uses: ./.github/workflows/docker-build.yml
 
+  sanitizers:
+    needs: lint
+    uses: ./.github/workflows/sanitizer-build.yml
+
   release:
     needs: [linux, macos, windows]
     if: >-
