@@ -8,6 +8,7 @@
 #define RIME_CONFIG_COMPONENT_H_
 
 #include <iostream>
+#include <mutex>
 #include <type_traits>
 
 #include <rime/common.h>
@@ -103,6 +104,8 @@ class ConfigComponentBase : public Config::Component {
 
  private:
   an<ConfigData> GetConfigData(const string& file_name);
+  // guards cache_; deployment tasks load configs on the work thread
+  std::mutex cache_mutex_;
   map<string, weak<ConfigData>> cache_;
 };
 
