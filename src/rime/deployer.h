@@ -53,18 +53,18 @@ class Deployer : public Messenger {
                         TaskInitializer arg = TaskInitializer());
   bool ScheduleTask(const string& task_name,
                     TaskInitializer arg = TaskInitializer());
-  void ScheduleTask(an<DeploymentTask> task);
+  RIME_DLL void ScheduleTask(an<DeploymentTask> task);
   an<DeploymentTask> NextTask();
-  bool HasPendingTasks();
+  RIME_DLL bool HasPendingTasks();
 
   bool Run();
-  bool StartWork(bool maintenance_mode = false);
-  bool StartMaintenance();
-  bool IsWorking();
-  bool IsMaintenanceMode();
+  RIME_DLL bool StartWork(bool maintenance_mode = false);
+  RIME_DLL bool StartMaintenance();
+  RIME_DLL bool IsWorking();
+  RIME_DLL bool IsMaintenanceMode();
   // the following two methods equally wait until all threads are joined
-  void JoinWorkThread();
-  void JoinMaintenanceThread();
+  RIME_DLL void JoinWorkThread();
+  RIME_DLL void JoinMaintenanceThread();
 
   path user_data_sync_dir() const;
 
