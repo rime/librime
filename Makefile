@@ -63,12 +63,14 @@ ifndef NOPARALLEL
 endif
 
 debug install-debug uninstall-debug test-debug: build ?= debug
+asan test-asan: build ?= asan
+tsan test-tsan: build ?= tsan
 build ?= build
 tidy-build ?= build-tidy
 
 .PHONY: all lint apply llvm-major-version deps clean \
 librime librime-static merged-plugins no-logging \
-release debug test install uninstall \
+release debug asan tsan test test-asan test-tsan install uninstall \
 install-debug uninstall-debug \
 clang-format-lint clang-format-apply \
 clang-tidy-check clang-tidy-lint clang-tidy-apply
@@ -164,6 +166,43 @@ debug:
 	$(CMAKE_BOOST_OPTIONS)
 	cmake --build $(build)
 
+# Debug build with AddressSanitizer (incl. LeakSanitizer) and
+# UndefinedBehaviorSanitizer; any finding fails the tests.
+UBSAN_COMPILE_FLAGS = -fsanitize=undefined -fno-sanitize-recover=undefined
+UBSAN_LINK_FLAGS = -fsanitize=undefined
+
+asan:
+	cmake . -B$(build) \
+	-DCMAKE_INSTALL_PREFIX=$(prefix) \
+	-DCMAKE_BUILD_TYPE=Debug \
+	-DBUILD_MERGED_PLUGINS=OFF \
+	-DENABLE_EXTERNAL_PLUGINS=ON \
+	-DENABLE_ASAN=ON \
+	-DCMAKE_C_FLAGS="$(UBSAN_COMPILE_FLAGS)" \
+	-DCMAKE_CXX_FLAGS="$(UBSAN_COMPILE_FLAGS)" \
+	-DCMAKE_EXE_LINKER_FLAGS="$(UBSAN_LINK_FLAGS)" \
+	-DCMAKE_SHARED_LINKER_FLAGS="$(UBSAN_LINK_FLAGS)" \
+	-DCMAKE_MODULE_LINKER_FLAGS="$(UBSAN_LINK_FLAGS)" \
+	$(CMAKE_BOOST_OPTIONS)
+	cmake --build $(build)
+
+# Optimized build with ThreadSanitizer; any data race fails the tests.
+TSAN_FLAGS = -fsanitize=thread
+
+tsan:
+	cmake . -B$(build) \
+	-DCMAKE_INSTALL_PREFIX=$(prefix) \
+	-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+	-DBUILD_MERGED_PLUGINS=OFF \
+	-DENABLE_EXTERNAL_PLUGINS=ON \
+	-DCMAKE_C_FLAGS="$(TSAN_FLAGS)" \
+	-DCMAKE_CXX_FLAGS="$(TSAN_FLAGS)" \
+	-DCMAKE_EXE_LINKER_FLAGS="$(TSAN_FLAGS)" \
+	-DCMAKE_SHARED_LINKER_FLAGS="$(TSAN_FLAGS)" \
+	-DCMAKE_MODULE_LINKER_FLAGS="$(TSAN_FLAGS)" \
+	$(CMAKE_BOOST_OPTIONS)
+	cmake --build $(build)
+
 install:
 	cmake --build $(build) --target install
 
@@ -180,4 +219,10 @@ test: release
 	(cd $(build); ctest --output-on-failure)
 
 test-debug: debug
+	(cd $(build); ctest --output-on-failure)
+
+test-asan: asan
+	(cd $(build); ctest --output-on-failure)
+
+test-tsan: tsan
 	(cd $(build); ctest --output-on-failure)

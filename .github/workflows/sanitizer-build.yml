@@ -1,0 +1,36 @@
+name: Sanitizer build
+on:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # asan: AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer
+        # tsan: ThreadSanitizer
+        sanitizer: [asan, tsan]
+    env:
+      BOOST_ROOT: ${{ github.workspace }}/deps/boost
+      CMAKE_GENERATOR: Ninja
+      UBSAN_OPTIONS: print_stacktrace=1
+      TSAN_OPTIONS: second_deadlock_stack=1
+
+    steps:
+      - name: Checkout last commit
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install dependency
+        run: ./action-install-linux.sh
+
+      # ThreadSanitizer cannot map its shadow memory with the high ASLR
+      # entropy some runner kernels use.
+      - name: Reduce ASLR entropy
+        if: matrix.sanitizer == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Build and test with ${{ matrix.sanitizer }}
+        run: make test-${{ matrix.sanitizer }}

@@ -2,6 +2,8 @@ build/
 build-tidy/
 build-static/
 debug/
+asan/
+tsan/
 dist/
 data/*
 include/*
