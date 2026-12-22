@@ -39,7 +39,10 @@ struct EdgeProperties : SpellingProperties {
 // The syllable graph is small and short-lived; flat (vector-backed) maps keep
 // its nodes contiguous and avoid one allocation per entry. The innermost maps
 // usually hold a single element, so they carry it inline.
-using SpellingMap = small_flat_map<SyllableId, EdgeProperties, 1>;
+// Keep the large syllable-id map tree-backed: schema like T9 pinyin edges can
+// contain thousands of syllables, where sorted-vector insertion becomes
+// quadratic.
+using SpellingMap = map<SyllableId, EdgeProperties>;
 using VertexMap = flat_map<size_t, SpellingType>;
 using EndVertexMap = flat_map<size_t, SpellingMap>;
 using EdgeMap = flat_map<size_t, EndVertexMap>;
