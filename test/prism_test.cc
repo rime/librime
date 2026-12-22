@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <rime/algo/algebra.h>
 #include <rime/dict/prism.h>
 
 using namespace rime;
@@ -66,6 +67,33 @@ TEST_F(RimePrismTest, GetValue) {
   value = -1;
   EXPECT_TRUE(prism_->GetValue("baidu", &value));
   EXPECT_EQ(value, 1);
+}
+
+TEST_F(RimePrismTest, ScriptSpellingsOrderedBySyllableId) {
+  prism_->Remove();
+  Syllabary syllabary{"a", "b", "c"};
+  Script script;
+  script["2"] = {Spelling("c"), Spelling("a"), Spelling("b")};
+  ASSERT_TRUE(prism_->Build(syllabary, &script, 0, 0));
+  ASSERT_TRUE(prism_->Save());
+
+  {
+    Prism loaded{prism_->file_path()};
+    ASSERT_TRUE(loaded.Load());
+    int value = -1;
+    ASSERT_TRUE(loaded.GetValue("2", &value));
+    ASSERT_EQ(value, 0);
+    auto* metadata = loaded.Find<prism::Metadata>(0);
+    ASSERT_NE(metadata, nullptr);
+    const auto* spelling_map = metadata->spelling_map.get();
+    ASSERT_NE(spelling_map, nullptr);
+    const auto& item = spelling_map->at[value];
+    ASSERT_EQ(item.size, 3u);
+    EXPECT_EQ(item.at[0].syllable_id, 0);
+    EXPECT_EQ(item.at[1].syllable_id, 1);
+    EXPECT_EQ(item.at[2].syllable_id, 2);
+  }
+  prism_->Remove();
 }
 
 TEST_F(RimePrismTest, CommonPrefixMatch) {

@@ -5,6 +5,7 @@
 // 2011-05-16 Zou Xu <zouivex@gmail.com>
 // 2012-01-26 GONG Chen <chen.sst@gmail.com>  spelling algebra support
 //
+#include <algorithm>
 #include <cfloat>
 #include <cstdlib>
 #include <cstring>
@@ -243,29 +244,43 @@ bool Prism::Build(const Syllabary& syllabary,
     auto i = script->begin();
     auto* item = spelling_map->begin();
     for (; i != script->end(); ++i, ++item) {
-      size_t list_size = i->second.size();
+      const auto& spellings = i->second;
+      size_t list_size = spellings.size();
       item->size = list_size;
       item->at = Allocate<prism::SpellingDescriptor>(list_size);
       if (!item->at) {
         LOG(ERROR) << "Error creating spelling descriptors.";
         return false;
       }
-      auto j = i->second.begin();
+      // Spelling algebra can derive codes in an order that is not ascending
+      // by syllable id. Store descriptors sorted so the graph builder's flat
+      // map inserts at the end instead of shifting existing entries.
+      vector<pair<SyllableId, const Spelling*>> sorted_spellings;
+      sorted_spellings.reserve(list_size);
+      for (const auto& spelling : spellings) {
+        sorted_spellings.emplace_back(syllable_to_id[spelling.str], &spelling);
+      }
+      std::stable_sort(sorted_spellings.begin(), sorted_spellings.end(),
+                       [](const auto& lhs, const auto& rhs) {
+                         return lhs.first < rhs.first;
+                       });
       auto* desc = item->begin();
-      for (; j != i->second.end(); ++j, ++desc) {
-        desc->syllable_id = syllable_to_id[j->str];
+      for (const auto& entry : sorted_spellings) {
+        const Spelling& spelling = *entry.second;
+        desc->syllable_id = entry.first;
         // 打包寫入 type + is_correction
-        int32_t packed_type = static_cast<int32_t>(j->properties.type);
-        if (j->properties.is_correction) {
+        int32_t packed_type = static_cast<int32_t>(spelling.properties.type);
+        if (spelling.properties.is_correction) {
           packed_type |= kTypeIsCorrectionMask;
         }
         desc->type = packed_type;
-        desc->credibility = j->properties.credibility;
-        if (!j->properties.tips.empty() &&
-            !CopyString(j->properties.tips, &desc->tips)) {
+        desc->credibility = spelling.properties.credibility;
+        if (!spelling.properties.tips.empty() &&
+            !CopyString(spelling.properties.tips, &desc->tips)) {
           LOG(ERROR) << "Error creating spelling properties.";
           return false;
         }
+        ++desc;
       }
     }
     metadata->spelling_map = spelling_map;
