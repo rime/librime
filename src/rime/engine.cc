@@ -168,10 +168,13 @@ ConcreteEngine::~ConcreteEngine() {
 bool ConcreteEngine::ProcessKey(const KeyEvent& key_event, bool synthetic) {
   DLOG(INFO) << "process key: " << key_event << ", synthetic: " << synthetic;
   ProcessResult ret = kNoop;
-  for (auto& entry : processors_) {
-    if (!entry.enabled)
+  // ProcessKeyEvent() may re-enter and call ApplySchema(), which rebuilds
+  // processors_: index the list and hold a reference to the running processor.
+  for (size_t i = 0; i < processors_.size(); ++i) {
+    if (!processors_[i].enabled)
       continue;
-    ret = entry.component->ProcessKeyEvent(key_event);
+    an<Processor> processor = processors_[i].component;
+    ret = processor->ProcessKeyEvent(key_event);
     if (ret == kRejected)
       break;
     if (ret == kAccepted)
