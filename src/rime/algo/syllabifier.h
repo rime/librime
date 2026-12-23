@@ -30,7 +30,7 @@ using boost::container::small_flat_map;
 using boost::container::small_vector;
 
 struct EdgeProperties : SpellingProperties {
-  EdgeProperties(SpellingProperties sup) : SpellingProperties(sup) {};
+  EdgeProperties(SpellingProperties sup) : SpellingProperties(sup){};
   EdgeProperties() = default;
   // 切分歧義編碼段的起始位置
   set<size_t> ambiguous_source_positions;
