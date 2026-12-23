@@ -1,6 +1,8 @@
 #ifndef RIME_GRAMMAR_H_
 #define RIME_GRAMMAR_H_
 
+#define RIME_HAS_GRAMMAR_WITH_MATCH
+
 #include <rime/common.h>
 #include <rime/component.h>
 
@@ -25,6 +27,18 @@ class Grammar : public Class<Grammar, Config*> {
     return entry_weight +
            (grammar ? grammar->Query(context, entry_text, is_rear) : kPenalty);
   }
+};
+
+// Optional scoring capability: also report whether the full candidate key
+// (prefix + word) exists, without changing the normal context score.
+class GrammarWithMatch : public Grammar {
+ public:
+  virtual bool HasModel() const = 0;
+  virtual double QueryWithMatch(const string& context,
+                                const string& word,
+                                bool is_rear,
+                                const string& prefix,
+                                bool& matched) = 0;
 };
 
 }  // namespace rime

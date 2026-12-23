@@ -44,6 +44,17 @@ class Poet {
                                     const string& preceding_text,
                                     size_t count,
                                     double cutoff_threshold);
+  bool HasExactModel() const;
+  deque<an<Sentence>> MakeSentences(
+      const WordGraph& graph,
+      size_t total_length,
+      const string& preceding_text,
+      size_t count,
+      double cutoff_threshold,
+      bool exact_match,
+      bool keep_first = true,
+      const hash_set<string>& excluded = {},
+      const function<bool(const Sentence&)>& accept = {});
 
   template <class TranslatorT>
   an<Translation> ContextualWeighted(an<Translation> translation,
@@ -70,6 +81,7 @@ class Poet {
   const Language* language_;
   the<Grammar> grammar_;
   Compare compare_;
+  int collocation_span_ = 4;
 };
 
 }  // namespace rime
