@@ -33,17 +33,25 @@ namespace rime {
   (macro, data, seq)
 
 #define RIME_MODULE_STR(r, data, elem) , BOOST_PP_STRINGIZE(elem)
+#ifndef RIME_EXTRA_DEPLOYER_MODULES
+#define RIME_EXTRA_DEPLOYER_MODULES
+#endif
+
 RIME_DLL RIME_MODULE_LIST(kDefaultModules,
                           "default" RIME_SEQ_FOR_EACH(RIME_MODULE_STR,
                                                       ~,
                                                       RIME_EXTRA_MODULES));
-#undef RIME_MODULE_STR
-#undef RIME_SEQ_FOR_EACH
 RIME_DLL RIME_MODULE_LIST(kDeployerModules, "deployer");
 RIME_MODULE_LIST(kLegacyModules, "legacy");
 
 RIME_REGISTER_MODULE_GROUP(default, "core", "dict", "gears")
-RIME_REGISTER_MODULE_GROUP(deployer, "core", "dict", "levers")
+RIME_REGISTER_MODULE_GROUP(
+    deployer,
+    "core",
+    "dict",
+    "levers" RIME_SEQ_FOR_EACH(RIME_MODULE_STR, ~, RIME_EXTRA_DEPLOYER_MODULES))
+#undef RIME_MODULE_STR
+#undef RIME_SEQ_FOR_EACH
 
 RIME_DLL void LoadModules(const char* module_names[]) {
   ModuleManager& mm(ModuleManager::instance());
