@@ -26,19 +26,18 @@ bool BuildInfoPlugin::ReviewLinkOutput(ConfigCompiler* compiler,
   compiler->EnumerateResources([&](an<ConfigResource> resource) {
     if (!resource->loaded) {
       LOG(INFO) << "resource '" << resource->resource_id << "' not loaded.";
-      timestamps[resource->resource_id] = 0;
+      timestamps[resource->resource_id] = filesystem::kMissingFileTimestamp;
       return;
     }
     const auto& file_path = resource->data->file_path();
     if (file_path.empty()) {
       LOG(WARNING) << "resource '" << resource->resource_id
                    << "' is not persisted.";
-      timestamps[resource->resource_id] = 0;
+      timestamps[resource->resource_id] = filesystem::kMissingFileTimestamp;
       return;
     }
-    // TODO: store as 64-bit number to avoid the year 2038 problem
     timestamps[resource->resource_id] =
-        (int)filesystem::to_time_t(std::filesystem::last_write_time(file_path));
+        filesystem::file_timestamp(std::filesystem::last_write_time(file_path));
   });
 #endif
   return true;
