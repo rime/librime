@@ -453,22 +453,23 @@ static bool ConfigNeedsUpdate(Config* config) {
       {"config_source_file", "", ".yaml"}));
   for (const auto& entry : *timestamps.AsMap()) {
     auto value = As<ConfigValue>(entry.second);
-    int recorded_time = 0;
-    if (!value || !value->GetInt(&recorded_time)) {
+    string recorded_time;
+    if (!value || !value->GetString(&recorded_time)) {
       LOG(WARNING) << "invalid timestamp for " << entry.first;
       return true;
     }
-    path source_file = resolver->ResolvePath(entry.first);
+    const path source_file = resolver->ResolvePath(entry.first);
+    const bool was_missing = recorded_time == filesystem::kMissingFileTimestamp;
     if (!fs::exists(source_file)) {
-      if (recorded_time) {
+      if (!was_missing) {
         LOG(INFO) << "source file no longer exists: " << source_file;
         return true;
       }
       continue;
     }
     if (recorded_time !=
-        (int)filesystem::to_time_t(fs::last_write_time(source_file))) {
-      LOG(INFO) << "source file " << (recorded_time ? "changed: " : "added: ")
+        filesystem::file_timestamp(fs::last_write_time(source_file))) {
+      LOG(INFO) << "source file " << (was_missing ? "added: " : "changed: ")
                 << source_file;
       return true;
     }
