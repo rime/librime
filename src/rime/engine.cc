@@ -171,7 +171,9 @@ bool ConcreteEngine::ProcessKey(const KeyEvent& key_event, bool synthetic) {
   for (auto& entry : processors_) {
     if (!entry.enabled)
       continue;
-    ret = entry.component->ProcessKeyEvent(key_event);
+    // retain the running processor, which may load another schema.
+    an<Processor> processor = entry.component;
+    ret = processor->ProcessKeyEvent(key_event);
     if (ret == kRejected)
       break;
     if (ret == kAccepted)
