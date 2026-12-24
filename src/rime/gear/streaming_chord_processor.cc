@@ -231,9 +231,10 @@ ProcessResult StreamingChordProcessor::HandleChordKey(ChordKeyEvent key_event) {
   return kAccepted;
 }
 
-void StreamingChordProcessor::ReplayPendingKey() {
+bool StreamingChordProcessor::ReplayPendingKey() {
   if (!pending_solo_key_)
-    return;
+    return true;
+  const Schema* schema = engine_->schema();
   int keycode = pending_solo_key_.keycode;
   pending_solo_key_ = {};
   ClearPendingPrompt();
@@ -258,6 +259,7 @@ void StreamingChordProcessor::ReplayPendingKey() {
   }
 
   is_replaying_ = false;
+  return engine_->schema() == schema;
 }
 
 static const string kSpaceSymbol = "␣";
@@ -441,7 +443,8 @@ ProcessResult StreamingChordProcessor::ProcessKeyEvent(
       }
 
       // 分支 C: 異鍵超時 (前鍵爲雙功能鍵, 後鍵爲另一個雙功能鍵, 且 Δt > 60ms)
-      ReplayPendingKey();
+      if (!ReplayPendingKey())
+        return kAccepted;
       ResetTracking();
       pending_solo_key_ = solo_key;
       DisplayPendingPrompt(keycode);
@@ -480,7 +483,8 @@ ProcessResult StreamingChordProcessor::ProcessKeyEvent(
       HandleChordKey(saved_key);
     } else {
       // 超時或按下非並擊鍵: 確證爲獨立單擊, 重發結算前詞
-      ReplayPendingKey();
+      if (!ReplayPendingKey())
+        return kAccepted;
     }
   }
 

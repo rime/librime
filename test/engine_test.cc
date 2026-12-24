@@ -27,7 +27,9 @@ class SchemaReloader : public Processor {
   ProcessResult ProcessKeyEvent(const KeyEvent& key_event) override {
     received_keys.push_back(key_event.keycode());
     if (key_event.keycode() == reload_key) {
-      engine_->ApplySchema(engine_->schema());
+      // the other constructors of Schema are not exported from the Windows DLL.
+      Config* config = Config::Require("config")->Create("default");
+      engine_->ApplySchema(new Schema("test_schema", config));
     }
     return kAccepted;
   }
@@ -119,7 +121,7 @@ TEST_F(SchemaChangeInProcessorTest, StreamingChordFinishesReplayingKey) {
   EXPECT_EQ(SchemaReloader::received_keys, (vector<int>{XK_semicolon}));
 }
 
-TEST_F(SchemaChangeInProcessorTest, UnhandledKeyGoesOnToNewProcessors) {
+TEST_F(SchemaChangeInProcessorTest, KeyIsNotPassedToNewProcessors) {
   ConfigureStreamingChord();
   SetProcessors({"streaming_chord_processor", "test_schema_reloader"});
   engine_->ApplySchema(engine_->schema());
@@ -130,7 +132,7 @@ TEST_F(SchemaChangeInProcessorTest, UnhandledKeyGoesOnToNewProcessors) {
 
   SchemaReloader::reload_key = XK_semicolon;
   EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_semicolon, 0)));
-  // replays the pending semicolon, then leaves x to the next processor.
+  // replays the pending semicolon, then drops x as the schema has changed.
   EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_x, 0)));
-  EXPECT_EQ(SchemaReloader::received_keys, (vector<int>{XK_semicolon, XK_x}));
+  EXPECT_EQ(SchemaReloader::received_keys, (vector<int>{XK_semicolon}));
 }

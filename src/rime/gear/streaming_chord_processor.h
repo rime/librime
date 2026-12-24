@@ -42,7 +42,8 @@ class StreamingChordProcessor : public Processor {
   // 常規按鍵時序與並擊邊界處理
   ProcessResult HandleChordKey(ChordKeyEvent key_event);
   // 重發原生雙功能鍵 (組詞態選詞/符號上屏, 空閒態輸出真字符)
-  void ReplayPendingKey();
+  // 若重發導致切換方案則返回 false, 此時應立即返回 kAccepted
+  bool ReplayPendingKey();
   // 暫存按鍵標記，待判定的雙功能鍵顯示爲 [落鍵字符]，空格顯示 ␣
   string GetPendingPrompt(int keycode) const;
   // 顯示暫存按鍵標記
