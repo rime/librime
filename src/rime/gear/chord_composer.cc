@@ -11,6 +11,7 @@
 #include <rime/engine.h>
 #include <rime/gear/chord_composer.h>
 #include <rime/gear/key_binding_processor.h>
+#include <rime/gear/keypad.h>
 #include <rime/gear/streaming_chord_processor.h>
 #include <rime/key_event.h>
 #include <rime/schema.h>
@@ -225,9 +226,14 @@ void ChordComposer::FinishChord(const Chord& chord) {
     sending_chord_ = true;
     for (const KeyEvent& key : key_sequence) {
       if (!engine_->ProcessSyntheticKey(key)) {
-        // direct commit
-        engine_->CommitText(string(1, key.keycode()));
-        // exclude the character (eg. space) from the raw sequence
+        if ((key.modifier() & ~kShiftMask) == 0) {
+          int ch = key.keycode();
+          if (ch < 0x20 || ch > 0x7e)
+            ch = KeypadToChar(ch);
+          if (ch)
+            engine_->CommitText(string(1, static_cast<char>(ch)));
+        }
+        // Even a non-printing chord must not leak into commit_raw_input.
         raw_sequence_.clear();
       }
     }

@@ -4,6 +4,7 @@
 #include <rime/context.h>
 #include <rime/engine.h>
 #include <rime/gear/ascii_composer.h>
+#include <rime/gear/keypad.h>
 #include <rime/key_event.h>
 #include <rime/key_table.h>
 #include <rime/schema.h>
@@ -71,10 +72,6 @@ AsciiComposer::~AsciiComposer() {
 
 static inline bool IsKeypadDigitOrDecimal(int ch) {
   return (ch >= XK_KP_0 && ch <= XK_KP_9) || ch == XK_KP_Decimal;
-}
-
-static inline char KeypadToChar(int ch) {
-  return ch == XK_KP_Decimal ? '.' : static_cast<char>('0' + (ch - XK_KP_0));
 }
 
 void AsciiComposer::ResetModifierState() {
