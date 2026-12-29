@@ -124,7 +124,7 @@ class UserDbMerger : public Sink {
   TickCount our_tick_;
   TickCount their_tick_;
   TickCount max_tick_;
-  int merged_entries_;
+  int merged_entries_ = 0;
 };
 
 class UserDbImporter : public Sink {
