@@ -1,3 +1,28 @@
+<a name="1.19.1"></a>
+## 1.19.1 (2026-12-30)
+
+### Bug 修復 | Bug Fixes
+- make Code::kIndexCodeMaxLength constexpr (#1323) (b15f013)
+- guard the config cache with a mutex (f79a312)
+- key bindings are not processed (39c2caa)
+- uninitialized 'entries merged' (6a6ec9b)
+- prevent use-after-free when components reinitialize in ProcessKey (3cdb565)
+
+### 構建 | Build
+- merge release-ci into commit-ci to deduplicate (1a8372c)
+- post cliff generated changelog (df62c93)
+- drop the macos-26-intel build (9bc04f6)
+- skip clang-tidy in make lint / make apply (358196b)
+- install only clang-format and skip clang-tidy (74078fd)
+- do not install build dependencies (6ad1df9)
+- add asan and tsan builds (d729270)
+
+### 測試 | Testing
+- free the calculations parsed in ReorderParseValidation (f409ff4)
+- add deployer tests (905b973)
+
+**Full Changelog**: https://github.com/rime/librime/compare/1.19.0...1.19.1
+
 <a name="1.19.0"></a>
 ## 1.19.0 (2026-12-19)
 
