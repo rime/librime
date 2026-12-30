@@ -4,6 +4,8 @@
 #include <rime/engine.h>
 #include <rime/key_event.h>
 #include <rime/key_table.h>
+#include <rime/processor.h>
+#include <rime/registry.h>
 #include <rime/schema.h>
 #include <rime/setup.h>
 
@@ -213,4 +215,76 @@ TEST_F(StreamingChordDualRoleTest,
   // 提示符被乾淨清空
   EXPECT_TRUE(ctx->composition().empty() ||
               !ctx->composition().back().HasTag("chord_prompt"));
+}
+
+namespace {
+
+class SchemaReloadOnSemicolonProcessor : public Processor {
+ public:
+  explicit SchemaReloadOnSemicolonProcessor(const Ticket& ticket)
+      : Processor(ticket) {}
+
+  ProcessResult ProcessKeyEvent(const KeyEvent& key_event) override {
+    if (key_event.keycode() == XK_semicolon && !key_event.release()) {
+      ++reload_count;
+      // Simulate schema switch / reload replacing the active processor list.
+      auto processors = New<ConfigList>();
+      engine_->schema()->config()->SetItem("engine/processors", processors);
+      engine_->ApplySchema(engine_->schema());
+      return kAccepted;
+    }
+    return kNoop;
+  }
+
+  static int reload_count;
+};
+
+int SchemaReloadOnSemicolonProcessor::reload_count = 0;
+
+}  // namespace
+
+// 9. 測試重放合成鍵觸發 ApplySchema 重新初始化組件時，不應發生 use-after-free
+TEST_F(StreamingChordDualRoleTest, SyntheticKeyReinitializingComponentsIsSafe) {
+  SchemaReloadOnSemicolonProcessor::reload_count = 0;
+  Registry::instance().Register(
+      "test_schema_reload_on_semicolon",
+      new Component<SchemaReloadOnSemicolonProcessor>);
+
+  auto* config = engine_->schema()->config();
+  auto canonicalize = New<ConfigList>();
+  canonicalize->Append(New<ConfigValue>("xform/^S$/S_act/"));
+  config->SetItem("streaming_chord/canonicalize", canonicalize);
+  config->SetString("streaming_chord/actions/_act", "semicolon");
+
+  auto processors = New<ConfigList>();
+  processors->Append(New<ConfigValue>("streaming_chord_processor"));
+  processors->Append(New<ConfigValue>("test_schema_reload_on_semicolon"));
+  config->SetItem("engine/processors", processors);
+  engine_->ApplySchema(engine_->schema());
+
+  // 路徑 A: 抬鍵觸發 ReplayPendingKey -> ProcessSyntheticKey -> ApplySchema，
+  // 返回 kAccepted。
+  EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_semicolon, 0)));
+  EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_semicolon, kReleaseMask)));
+  EXPECT_EQ(SchemaReloadOnSemicolonProcessor::reload_count, 1);
+
+  // 路徑 B: 按下未映射鍵 Tab 觸發 ReplayPendingKey -> ProcessSyntheticKey ->
+  // ApplySchema，隨後 HandleChordKey 返回 kNoop。
+  config->SetItem("engine/processors", processors);
+  engine_->ApplySchema(engine_->schema());
+
+  EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_semicolon, 0)));
+  EXPECT_FALSE(engine_->ProcessKey(KeyEvent(XK_Tab, 0)));
+  EXPECT_EQ(SchemaReloadOnSemicolonProcessor::reload_count, 2);
+
+  // 路徑 C: 和弦抬鍵觸發 CanonicalizeCurrentChord -> ProcessSyntheticKey ->
+  // ApplySchema，返回 kAccepted。
+  config->SetItem("engine/processors", processors);
+  engine_->ApplySchema(engine_->schema());
+
+  EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_s, 0)));
+  EXPECT_TRUE(engine_->ProcessKey(KeyEvent(XK_s, kReleaseMask)));
+  EXPECT_EQ(SchemaReloadOnSemicolonProcessor::reload_count, 3);
+
+  Registry::instance().Unregister("test_schema_reload_on_semicolon");
 }
