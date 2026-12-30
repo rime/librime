@@ -122,6 +122,7 @@ class ConcreteEngine : public Engine {
   vector<of<Formatter>> formatters_;
   vector<of<Processor>> post_processors_;
   an<Switcher> switcher_;
+  size_t components_generation_ = 0;
 };
 
 // implementations
@@ -167,15 +168,20 @@ ConcreteEngine::~ConcreteEngine() {
 
 bool ConcreteEngine::ProcessKey(const KeyEvent& key_event, bool synthetic) {
   DLOG(INFO) << "process key: " << key_event << ", synthetic: " << synthetic;
+  const size_t generation = components_generation_;
   ProcessResult ret = kNoop;
   for (auto& entry : processors_) {
     if (!entry.enabled)
       continue;
-    ret = entry.component->ProcessKeyEvent(key_event);
-    if (ret == kRejected)
-      break;
+    // retain the active processor, as it may call ApplySchema to
+    // reinitialize components and release processors_ in ProcessKeyEvent.
+    auto processor = entry.component;
+    ret = processor->ProcessKeyEvent(key_event);
     if (ret == kAccepted)
       return true;
+    // exit the loop if processors_ has been reinitialized.
+    if (ret == kRejected || components_generation_ != generation)
+      break;
   }
   // record unhandled keys, eg. spaces, numbers, bksp's.
   // skip internal synthetic key events which won't reach the client app.
@@ -183,12 +189,14 @@ bool ConcreteEngine::ProcessKey(const KeyEvent& key_event, bool synthetic) {
     context_->commit_history().Push(key_event);
   }
   // post-processing
-  for (auto& processor : post_processors_) {
+  const size_t post_generation = components_generation_;
+  for (auto& entry : post_processors_) {
+    auto processor = entry;
     ret = processor->ProcessKeyEvent(key_event);
-    if (ret == kRejected)
-      break;
     if (ret == kAccepted)
       return true;
+    if (ret == kRejected || components_generation_ != post_generation)
+      break;
   }
   // notify interested parties
   context_->unhandled_key_notifier()(context_.get(), key_event);
@@ -563,6 +571,7 @@ void ConcreteEngine::InitializeComponents() {
   filters_.clear();
   formatters_.clear();
   post_processors_.clear();
+  ++components_generation_;
 
   if (switcher_) {
     ComponentEntry<Processor> entry;
