@@ -26,7 +26,6 @@ class Projection;
 using SyllableId = int32_t;
 
 using boost::container::flat_map;
-using boost::container::small_flat_map;
 using boost::container::small_vector;
 
 struct EdgeProperties : SpellingProperties {
@@ -36,9 +35,6 @@ struct EdgeProperties : SpellingProperties {
   set<size_t> ambiguous_source_positions;
 };
 
-// The syllable graph is small and short-lived; flat (vector-backed) maps keep
-// its nodes contiguous and avoid one allocation per entry. The innermost maps
-// usually hold a single element, so they carry it inline.
 // Keep the large syllable-id map tree-backed: schema like T9 pinyin edges can
 // contain thousands of syllables, where sorted-vector insertion becomes
 // quadratic.
