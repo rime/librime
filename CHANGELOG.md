@@ -1,3 +1,24 @@
+<a name="1.19.2"></a>
+## 1.19.2 (2027-01-01)
+
+### Bug 修復 | Bug Fixes
+- do not commit raw key codes for function keys (661209c)
+- preserve filesystem timestamp precision in build cache (b43bc0d)
+
+### 性能優化 | Performance
+- keep large syllable spelling maps in std::map (#1325) (1551bbd)
+- avoid flushing TSV output per entry (ce3f3b7)
+- scan user database fields with string_view (0ec987b)
+- bound prefix searches and reuse syllable match storage (fc9f1bb)
+- avoid duplicate lookups when building syllable graphs (f85dfa4)
+- assign page candidates from the known range (794ef0f)
+- avoid redundant substrings in correction and completion (6aaed2d)
+
+### 測試 | Testing
+- add chord_composer tests (4d100a2)
+
+**Full Changelog**: https://github.com/rime/librime/compare/1.19.1...1.19.2
+
 <a name="1.19.1"></a>
 ## 1.19.1 (2026-12-30)
 

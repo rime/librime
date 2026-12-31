@@ -9,7 +9,7 @@ list(APPEND CMAKE_USER_MAKE_RULES_OVERRIDE_CXX
 
 project(rime LANGUAGES C CXX)
 
-set(rime_version 1.19.1)
+set(rime_version 1.19.2)
 set(rime_soversion 1)
 add_compile_definitions(RIME_VERSION="${rime_version}")
 
