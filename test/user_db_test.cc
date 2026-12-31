@@ -138,6 +138,32 @@ TEST(RimeUserDbTest, Query) {
   db.Close();
 }
 
+TEST(RimeUserDbValueTest, UnpackFields) {
+  UserDbValue v;
+  ASSERT_TRUE(v.Unpack("  t=42 unknown=abc  c=1 ignored d=12345 c=-2 "));
+  EXPECT_EQ(42u, v.tick);
+  EXPECT_EQ(-2, v.commits);
+  EXPECT_EQ(10000.0, v.dee);
+  EXPECT_FALSE(v.Unpack("c=invalid"));
+  EXPECT_FALSE(v.Unpack("t="));
+}
+
+TEST(RimeUserDbValueTest, UnpackPreservesMissingFieldsAndNumericPrefixes) {
+  UserDbValue v("c=2 d=0.5 t=99");
+  ASSERT_TRUE(v.Unpack(""));
+  ASSERT_TRUE(v.Unpack("   unknown=value  missing  "));
+  EXPECT_EQ(2, v.commits);
+  EXPECT_EQ(0.5, v.dee);
+  EXPECT_EQ(99u, v.tick);
+  ASSERT_TRUE(v.Unpack("c=+12extra  d=1.25e-2"));
+  EXPECT_EQ(12, v.commits);
+  EXPECT_DOUBLE_EQ(0.0125, v.dee);
+  EXPECT_EQ(99u, v.tick);
+  EXPECT_FALSE(v.Unpack("c=3 d=bad t=1"));
+  EXPECT_EQ(3, v.commits);
+  EXPECT_EQ(99u, v.tick);
+}
+
 TEST(RimeUserDbValueTest, Denormal) {
   const string denormal_entry = "c=16 d=9.88131e-324 t=1449225";
   UserDbValue v(denormal_entry);

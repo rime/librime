@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 #include <boost/algorithm/string.hpp>
 
@@ -29,14 +30,16 @@ string UserDbValue::Pack() const {
 }
 
 bool UserDbValue::Unpack(const string& value) {
-  vector<string> kv;
-  boost::split(kv, value, boost::is_any_of(" "));
-  for (const string& k_eq_v : kv) {
-    size_t eq = k_eq_v.find('=');
-    if (eq == string::npos)
+  std::string_view rest(value);
+  while (!rest.empty()) {
+    const auto end = rest.find(' ');
+    const auto field = rest.substr(0, end);
+    rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+    const auto eq = field.find('=');
+    if (eq == std::string_view::npos)
       continue;
-    string k(k_eq_v.substr(0, eq));
-    string v(k_eq_v.substr(eq + 1));
+    const auto k = field.substr(0, eq);
+    const string v(field.substr(eq + 1));
     try {
       if (k == "c") {
         commits = std::stoi(v);
@@ -50,7 +53,7 @@ bool UserDbValue::Unpack(const string& value) {
         tick = std::stoul(v);
       }
     } catch (...) {
-      LOG(ERROR) << "failed in parsing key-value from userdb entry '" << k_eq_v
+      LOG(ERROR) << "failed in parsing key-value from userdb entry '" << field
                  << "'.";
       return false;
     }
