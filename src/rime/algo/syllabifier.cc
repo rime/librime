@@ -37,6 +37,7 @@ int Syllabifier::BuildSyllableGraph(const string& input,
 
   size_t farthest = 0;
   VertexQueue queue;
+  vector<Prism::Match> matches;
   queue.push(Vertex{0, kNormalSpelling});  // start
 
   while (!queue.empty()) {
@@ -64,7 +65,7 @@ int Syllabifier::BuildSyllableGraph(const string& input,
                << ", begin_pos: " << begin_pos;
 
     // see where we can go by advancing a syllable
-    vector<Prism::Match> matches;
+    matches.clear();
     set<SyllableId> exact_match_syllables;
     std::string_view current_input(input.data() + begin_pos,
                                    input.length() - begin_pos);

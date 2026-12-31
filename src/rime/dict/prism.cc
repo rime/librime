@@ -5,6 +5,7 @@
 // 2011-05-16 Zou Xu <zouivex@gmail.com>
 // 2012-01-26 GONG Chen <chen.sst@gmail.com>  spelling algebra support
 //
+#include <algorithm>
 #include <cfloat>
 #include <cstdlib>
 #include <cstring>
@@ -303,9 +304,11 @@ bool Prism::GetValue(std::string_view key, int* value) const {
 void Prism::CommonPrefixSearch(std::string_view key, vector<Match>* result) {
   if (!result || key.empty())
     return;
-  result->resize(key.length());
-  size_t num_results = trie_->commonPrefixSearch(key.data(), &result->front(),
-                                                 key.length(), key.length());
+  const size_t max_len = max_key_length();
+  const size_t len = max_len ? (std::min)(key.size(), max_len) : key.size();
+  result->resize(len);
+  size_t num_results =
+      trie_->commonPrefixSearch(key.data(), result->data(), len, len);
   result->resize(num_results);
 }
 
@@ -361,7 +364,8 @@ size_t Prism::array_size() const {
 }
 
 size_t Prism::max_key_length() const {
-  return metadata_ ? metadata_->max_key_length : 0;
+  // Save closes the metadata mapping while the built trie remains usable.
+  return IsOpen() && metadata_ ? metadata_->max_key_length : 0;
 }
 
 uint32_t Prism::dict_file_checksum() const {
