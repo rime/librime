@@ -17,10 +17,10 @@ struct LevelDbWrapper;
 
 class LevelDb;
 
-class LevelDbAccessor : public DbAccessor {
+class RIME_DLL LevelDbAccessor : public DbAccessor {
  public:
   LevelDbAccessor();
-  LevelDbAccessor(LevelDbCursor* cursor, const string& prefix);
+  LevelDbAccessor(an<LevelDbCursor> cursor, const string& prefix);
   ~LevelDbAccessor() override;
 
   bool Reset() override;
@@ -30,7 +30,7 @@ class LevelDbAccessor : public DbAccessor {
   bool failed() override;
 
  private:
-  the<LevelDbCursor> cursor_;
+  an<LevelDbCursor> cursor_;
   bool is_metadata_query_ = false;
 };
 
