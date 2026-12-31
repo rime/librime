@@ -91,6 +91,21 @@ TEST_F(RimeCorrectorSearchTest, CaseNearSubstitute) {
   ASSERT_FALSE(sp.end() == sp.find(syllable_id_["chang"]));
 }
 
+TEST_F(RimeCorrectorSearchTest, ExactThenCorrectedWithTrailingDelimiter) {
+  rime::Syllabifier s("'");
+  s.EnableCorrection(corrector_.get());
+  rime::SyllableGraph g;
+  const rime::string input("tuan'chsng'");
+  ASSERT_EQ(input.size(), s.BuildSyllableGraph(input, *prism_, &g));
+  ASSERT_EQ(2u, g.edges.size());
+  const auto& exact = g.edges.at(0).at(5);
+  ASSERT_EQ(1u, exact.size());
+  EXPECT_FALSE(exact.at(syllable_id_.at("tuan")).is_correction);
+  const auto& corrected = g.edges.at(5).at(input.size());
+  ASSERT_EQ(1u, corrected.size());
+  EXPECT_TRUE(corrected.at(syllable_id_.at("chang")).is_correction);
+}
+
 TEST_F(RimeCorrectorSearchTest, CaseFarSubstitute) {
   rime::Syllabifier s;
   s.EnableCorrection(corrector_.get());
