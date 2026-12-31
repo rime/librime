@@ -18,6 +18,46 @@ using namespace rime;
 
 using TestDb = UserDbWrapper<TextDb>;
 
+TEST(RimeUserDbTest, BufferedBackupRoundTrip) {
+  TestDb db(path{"buffered_db.txt"}, "buffered_db");
+  const path snapshot{"buffered_db.userdb.txt"};
+  db.Remove();
+  ASSERT_TRUE(db.Open());
+  ASSERT_TRUE(db.MetaUpdate("/tick", "123"));
+  const string key = "zhong guo \t中国";
+  const string value = "c=3 d=0.5 t=123";
+  ASSERT_TRUE(db.Update(key, value));
+  ASSERT_TRUE(db.Backup(snapshot));
+  ASSERT_TRUE(db.Erase(key));
+  ASSERT_TRUE(db.MetaUpdate("/tick", "0"));
+  ASSERT_TRUE(db.Restore(snapshot));
+  string actual;
+  ASSERT_TRUE(db.MetaFetch("/tick", &actual));
+  EXPECT_EQ("123", actual);
+  ASSERT_TRUE(db.Fetch(key, &actual));
+  EXPECT_EQ(value, actual);
+  ASSERT_TRUE(db.Close());
+  db.Remove();
+  std::filesystem::remove(snapshot);
+}
+
+TEST(RimeUserDbTest, ReportsBackupWriteFailure) {
+  TestDb db(path{"failed_write_db.txt"}, "failed_write_db");
+  db.Remove();
+  ASSERT_TRUE(db.Open());
+  ASSERT_TRUE(db.Update("a \t字", "c=1"));
+  EXPECT_FALSE(db.TextDb::Backup(path{"."}));
+#ifdef __linux__
+  // A small snapshot can fit in the stream buffer until close().
+  const path full{"/dev/full"};
+  std::error_code ec;
+  if (std::filesystem::is_character_file(full, ec))
+    EXPECT_FALSE(db.TextDb::Backup(full));
+#endif
+  ASSERT_TRUE(db.Close());
+  db.Remove();
+}
+
 TEST(RimeUserDbTest, AccessRecordByKey) {
   TestDb db(path{"user_db_test.txt"}, "user_db_test");
   if (db.Exists())
