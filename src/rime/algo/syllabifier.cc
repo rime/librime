@@ -45,14 +45,9 @@ int Syllabifier::BuildSyllableGraph(const string& input,
     queue.pop();
     size_t current_pos = vertex.first;
 
-    // record a visit to the vertex
-    if (!graph->vertices.contains(current_pos)) {
-      graph->vertices.insert(vertex);  // preferred spelling type comes first
-    } else {
-      //      graph->vertices[current_pos] =
-      //          std::min(vertex.second, graph->vertices[current_pos]);
+    // The preferred spelling type comes first.
+    if (!graph->vertices.insert(vertex).second)
       continue;  // discard worse spelling types
-    }
 
     farthest = std::max(current_pos, farthest);
 
@@ -140,10 +135,8 @@ int Syllabifier::BuildSyllableGraph(const string& input,
               props.is_correction = true;
               props.credibility = kCorrectionCredibility;
             }
-            auto it = spellings.find(syllable_id);
-            if (it == spellings.end()) {
-              spellings.insert({syllable_id, props});
-            } else {
+            auto [it, inserted] = spellings.try_emplace(syllable_id, props);
+            if (!inserted) {
               it->second.type = (std::min)(it->second.type, props.type);
             }
             // let end_vertex_type be the best (smaller) type of spelling

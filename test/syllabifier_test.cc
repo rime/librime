@@ -51,6 +51,28 @@ class RimeSyllabifierTest : public ::testing::Test {
   the<Prism> prism_;
 };
 
+TEST(RimeSyllabifierMapTest, DuplicateSyllableKeepsFirstPropertiesAndBestType) {
+  Prism prism(path{"duplicate_spelling.prism.bin"});
+  Script script;
+  Spelling first("an");
+  first.properties.type = kFuzzySpelling;
+  first.properties.credibility = -0.5;
+  first.properties.tips = "first";
+  script["2"] = {first, Spelling("an"), Spelling("a")};
+  ASSERT_TRUE(prism.Build({"a", "an"}, &script));
+  SyllableGraph graph;
+  ASSERT_EQ(1, Syllabifier().BuildSyllableGraph("2", prism, &graph));
+  const auto& spellings = graph.edges.at(0).at(1);
+  ASSERT_EQ(2u, spellings.size());
+  const auto& merged = spellings.at(1);
+  EXPECT_EQ(kNormalSpelling, merged.type);
+  EXPECT_EQ(-0.5, merged.credibility);
+  EXPECT_EQ("first", merged.tips);
+  EXPECT_EQ(kNormalSpelling, graph.vertices.at(1));
+  ASSERT_EQ(1u, graph.indices.at(0).at(1).size());
+  EXPECT_EQ(&merged, graph.indices.at(0).at(1).front());
+}
+
 TEST_F(RimeSyllabifierTest, CaseAlpha) {
   Syllabifier s;
   SyllableGraph g;
