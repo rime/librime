@@ -206,6 +206,21 @@ TEST_F(RimeSyllabifierTest, TrimLeadingDelimiters) {
   EXPECT_EQ(0.0, sp[0].credibility);
 }
 
+TEST_F(RimeSyllabifierTest, CompleteOnlyUnmatchedSuffix) {
+  Syllabifier s("'", true);
+  SyllableGraph g;
+  ASSERT_EQ(5, s.BuildSyllableGraph("tu'ch", *prism_, &g));
+  EXPECT_EQ(kNormalSpelling,
+            g.edges.at(0).at(3).at(syllable_id_.at("tu")).type);
+  const auto& completions = g.edges.at(3).at(5);
+  ASSERT_EQ(3u, completions.size());
+  for (const auto* syllable : {"cha", "chan", "chang"}) {
+    const auto& props = completions.at(syllable_id_.at(syllable));
+    EXPECT_EQ(kCompletion, props.type);
+    EXPECT_EQ(5u, props.end_pos);
+  }
+}
+
 TEST_F(RimeSyllabifierTest, TrimTrailingDelimiters) {
   Syllabifier s(" '");
   SyllableGraph g;

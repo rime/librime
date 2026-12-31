@@ -216,7 +216,8 @@ int Syllabifier::BuildSyllableGraph(const string& input,
     DLOG(INFO) << "completion enabled";
     const size_t kExpandSearchLimit = 512;
     vector<Prism::Match> keys;
-    prism.ExpandSearch(input.substr(farthest), &keys, kExpandSearchLimit);
+    prism.ExpandSearch(std::string_view(input).substr(farthest), &keys,
+                       kExpandSearchLimit);
     if (!keys.empty()) {
       size_t current_pos = farthest;
       size_t end_pos = input.length();

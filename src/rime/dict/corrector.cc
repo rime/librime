@@ -114,10 +114,10 @@ void EditDistanceCorrector::ToleranceSearch(const Prism& prism,
     if (res_val == -2)
       return false;
     if (res_val >= 0) {
+      const auto current_input = key.substr(0, point);
       for (auto accessor = QuerySpelling(res_val); !accessor.exhausted();
            accessor.Next()) {
         auto origin = accessor.properties().tips;
-        auto current_input = key.substr(0, point);
         if (origin == current_input) {
           continue;  // early termination: this comparison is O(n)
         }
