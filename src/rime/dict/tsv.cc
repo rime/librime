@@ -85,12 +85,12 @@ int TsvWriter::operator()(Source* source) {
   std::ofstream fout(file_path_.c_str());
   fout.exceptions(std::ios::failbit | std::ios::badbit);
   if (!file_description.empty()) {
-    fout << "# " << file_description << std::endl;
+    fout << "# " << file_description << '\n';
   }
   string key;
   string value;
   while (source->MetaGet(&key, &value)) {
-    fout << "#@" << key << '\t' << value << std::endl;
+    fout << "#@" << key << '\t' << value << '\n';
   }
   Tsv row;
   int num_entries = 0;
@@ -102,7 +102,7 @@ int TsvWriter::operator()(Source* source) {
           fout << '\t';
         fout << *it;
       }
-      fout << std::endl;
+      fout << '\n';
       ++num_entries;
     }
   }
