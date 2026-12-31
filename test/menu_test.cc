@@ -56,6 +56,27 @@ class TranslationBeta : public Translation {
   size_t cursor_;
 };
 
+TEST(RimeMenuTest, ConsecutivePagesPreserveOrderAndIdentity) {
+  Menu menu;
+  menu.AddTranslation(New<TranslationBeta>());
+  the<Page> first(menu.CreatePage(2, 0));
+  ASSERT_TRUE(first);
+  ASSERT_EQ(2u, first->candidates.size());
+  EXPECT_FALSE(first->is_last_page);
+  EXPECT_EQ("Beta-1", first->candidates[0]->text());
+  EXPECT_EQ("Beta-2", first->candidates[1]->text());
+  the<Page> last(menu.CreatePage(2, 1));
+  ASSERT_TRUE(last);
+  ASSERT_EQ(1u, last->candidates.size());
+  EXPECT_TRUE(last->is_last_page);
+  EXPECT_EQ("Beta-3", last->candidates[0]->text());
+  the<Page> beyond(menu.CreatePage(2, 2));
+  EXPECT_FALSE(beyond);
+  the<Page> again(menu.CreatePage(2, 0));
+  ASSERT_TRUE(again);
+  EXPECT_EQ(first->candidates, again->candidates);
+}
+
 TEST(RimeMenuTest, RecipeAlphaBeta) {
   Menu menu;
   auto alpha = New<TranslationAlpha>();

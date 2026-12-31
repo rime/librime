@@ -5,7 +5,6 @@
 // 2011-05-29 GONG Chen <chen.sst@gmail.com>
 //
 #include <algorithm>
-#include <iterator>
 
 #include <rime/filter.h>
 #include <rime/menu.h>
@@ -53,8 +52,8 @@ Page* Menu::CreatePage(size_t page_size, size_t page_no) {
   page->page_size = page_size;
   page->page_no = page_no;
   page->is_last_page = result_->exhausted() && (end_pos == candidates_.size());
-  std::copy(candidates_.begin() + start_pos, candidates_.begin() + end_pos,
-            std::back_inserter(page->candidates));
+  page->candidates.assign(candidates_.begin() + start_pos,
+                          candidates_.begin() + end_pos);
   return page;
 }
 
