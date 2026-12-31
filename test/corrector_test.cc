@@ -76,6 +76,30 @@ class RimeCorrectorTest : public ::testing::Test {
   rime::the<rime::Corrector> corrector_;
 };
 
+TEST(RimeCorrectorEditDistanceTest, MultipleOriginsForOneDeletedPrefix) {
+  const rime::Syllabary syllables{"jan", "jin"};
+  rime::Prism prism(rime::path{"shared_prefix.prism.bin"});
+  // Delete through Corrector to avoid referencing the unexported derived
+  // vtable in the MinGW test executable.
+  std::unique_ptr<rime::EditDistanceCorrector,
+                  std::default_delete<rime::Corrector>>
+      corrector(new rime::EditDistanceCorrector(
+          rime::path{"shared_prefix.correction.bin"}));
+  ASSERT_TRUE(prism.Build(syllables));
+  ASSERT_TRUE(corrector->Build(syllables));
+  rime::corrector::Corrections results;
+  corrector->ToleranceSearch(prism, "jn'", &results, 2);
+  ASSERT_EQ(2u, results.size());
+  for (const auto& syllable : syllables) {
+    int id;
+    ASSERT_TRUE(prism.GetValue(syllable, &id));
+    const auto& correction = results.at(id);
+    EXPECT_EQ(id, correction.syllable);
+    EXPECT_EQ(2u, correction.length);
+    EXPECT_EQ(2u, correction.distance);
+  }
+}
+
 TEST_F(RimeCorrectorSearchTest, CaseNearSubstitute) {
   rime::Syllabifier s;
   s.EnableCorrection(corrector_.get());
