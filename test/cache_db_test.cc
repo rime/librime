@@ -447,6 +447,36 @@ TEST_F(CacheDbTest, CloseDropsCache) {
   ExpectSameFrom("");
 }
 
+TEST_F(CacheDbTest, AccessorBecomesInertAfterDbDestruction) {
+  Put(MakeKey(0), MakeValue(0));
+  auto accessor = db_->Query(MakeKey(0));
+  ASSERT_TRUE(accessor);
+  ASSERT_FALSE(accessor->exhausted());
+  weak<CachedLevelDb> owner = db_;
+  db_.reset();
+  ASSERT_TRUE(owner.expired());
+  owner.reset();
+
+  EXPECT_TRUE(accessor->exhausted());
+  EXPECT_FALSE(accessor->failed());
+  EXPECT_FALSE(accessor->Reset());
+  EXPECT_FALSE(accessor->Jump(MakeKey(0)));
+  string key, value;
+  EXPECT_FALSE(accessor->GetNextRecord(&key, &value));
+}
+
+TEST_F(CacheDbTest, ReleaseAccessorsAfterCloseAndDbDestruction) {
+  Put(MakeKey(0), MakeValue(0));
+  auto first = db_->Query(MakeKey(0));
+  auto second = db_->Query("");
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  ASSERT_TRUE(db_->Close());
+  db_.reset();
+  first.reset();
+  second.reset();
+}
+
 TEST_F(CacheDbTest, AccessorSurvivesWritesAndReopen) {
   Populate(1000);
   auto accessor = db_->Query("");

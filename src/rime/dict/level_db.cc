@@ -15,6 +15,7 @@
 #include <rime/dict/user_db.h>
 #include <rime/service.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -38,6 +39,8 @@ struct LevelDbCursor {
     options.fill_cache = false;
     iterator = db->NewIterator(options);
   }
+
+  ~LevelDbCursor() { Release(); }
 
   bool IsValid() const { return iterator && iterator->Valid(); }
 
@@ -69,6 +72,7 @@ struct LevelDbWrapper {
   // The batch's latest write of each key, for point reads to see; none:
   // erased. A WriteBatch can't be looked up.
   hash_map<string, std::optional<string>> pending;
+  vector<weak<LevelDbCursor>> cursors;
 
   leveldb::Status Open(const path& file_path, bool readonly) {
     leveldb::Options options;
@@ -81,11 +85,26 @@ struct LevelDbWrapper {
   }
 
   void Release() {
+    // LevelDB 要求 Iterator 先于 DB 析构；Lua 可以在 close 后仍持有 Accessor。
+    for (auto& weak_cursor : cursors) {
+      if (auto cursor = weak_cursor.lock())
+        cursor->Release();
+    }
+    cursors.clear();
     delete ptr;
     ptr = nullptr;
   }
 
-  LevelDbCursor* CreateCursor() const { return new LevelDbCursor(ptr); }
+  an<LevelDbCursor> CreateCursor() {
+    cursors.erase(std::remove_if(cursors.begin(), cursors.end(),
+                                 [](const weak<LevelDbCursor>& cursor) {
+                                   return cursor.expired();
+                                 }),
+                  cursors.end());
+    auto cursor = New<LevelDbCursor>(ptr);
+    cursors.push_back(cursor);
+    return cursor;
+  }
 
   bool Fetch(const string& key, string* value) const {
     auto it = pending.find(key);
@@ -133,27 +152,25 @@ struct LevelDbWrapper {
 
 LevelDbAccessor::LevelDbAccessor() = default;
 
-LevelDbAccessor::LevelDbAccessor(LevelDbCursor* cursor, const string& prefix)
+LevelDbAccessor::LevelDbAccessor(an<LevelDbCursor> cursor, const string& prefix)
     : DbAccessor(prefix),
       cursor_(cursor),
       is_metadata_query_(prefix == kMetaCharacter) {
   Reset();
 }
 
-LevelDbAccessor::~LevelDbAccessor() {
-  cursor_->Release();
-}
+LevelDbAccessor::~LevelDbAccessor() = default;
 
 bool LevelDbAccessor::Reset() {
-  return cursor_->Jump(prefix_);
+  return cursor_ && cursor_->Jump(prefix_);
 }
 
 bool LevelDbAccessor::Jump(const string& key) {
-  return cursor_->Jump(key);
+  return cursor_ && cursor_->Jump(key);
 }
 
 bool LevelDbAccessor::GetNextRecord(string* key, string* value) {
-  if (!cursor_->IsValid() || !key || !value)
+  if (!cursor_ || !cursor_->IsValid() || !key || !value)
     return false;
   *key = cursor_->GetKey();
   if (!MatchesPrefix(*key)) {
@@ -168,11 +185,11 @@ bool LevelDbAccessor::GetNextRecord(string* key, string* value) {
 }
 
 bool LevelDbAccessor::failed() {
-  return cursor_->Failed();
+  return cursor_ && cursor_->Failed();
 }
 
 bool LevelDbAccessor::exhausted() {
-  return !cursor_->IsValid() || !MatchesPrefix(cursor_->GetKey());
+  return !cursor_ || !cursor_->IsValid() || !MatchesPrefix(cursor_->GetKey());
 }
 
 // LevelDb members
