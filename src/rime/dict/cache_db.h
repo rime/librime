@@ -43,8 +43,8 @@ namespace rime {
 //   iterating over it.
 //
 // - An accessor keeps working after writes and after Close()/Open(): it
-//   carries on from the first record at or after its current key. Like
-//   BaseDb's accessors, it must not outlive the db.
+//   carries on from the first record at or after its current key. Once
+//   the db is destroyed, the accessor is permanently exhausted.
 //
 // - After a range can't be read, no other is read from BaseDb until a
 //   delay has passed. This is because Seek can have high overheads
@@ -65,7 +65,10 @@ class CacheDb : public BaseDb {
   static constexpr std::chrono::milliseconds kDefaultRetryDelay{1000};
 
   using BaseDb::BaseDb;
-  ~CacheDb() override { ClearCache(); }
+  ~CacheDb() override {
+    lifetime_.reset();
+    ClearCache();
+  }
 
   // Opening a db that is already open fails, and changes nothing.
   bool Open() override {
@@ -346,13 +349,22 @@ class CacheDb : public BaseDb {
   // may be stale, so it re-seeks to the first record at or after that key. If
   // a chunk can't be loaded, as while the db is closed, it waits at that key
   // and tries again next time.
+  // Accessors can outlive the db. Close/Open only changes the cache
+  // generation, so keep the same lifetime token across reopens.
+  struct Lifetime {};
+
   class Accessor : public DbAccessor {
    public:
     Accessor(CacheDb* db, const string& prefix)
-        : DbAccessor(prefix), db_(db), metadata_(prefix == "\x01") {
+        : DbAccessor(prefix),
+          db_(db),
+          lifetime_(db->lifetime_),
+          metadata_(prefix == "\x01") {
       Accessor::Reset();
     }
     ~Accessor() override {
+      if (lifetime_.expired())
+        return;
       Unpin();
       // reclaim what pinned chunks kept over budget
       db_->EvictUntilFits();
@@ -361,10 +373,14 @@ class CacheDb : public BaseDb {
     // As with LevelDbAccessor, these succeed even if no record follows;
     // GetNextRecord() and exhausted() then report the end.
     bool Reset() override {
+      if (lifetime_.expired())
+        return false;
       Seek(prefix_);
       return db_->loaded();
     }
     bool Jump(const string& key) override {
+      if (lifetime_.expired())
+        return false;
       Seek(key);
       return db_->loaded();
     }
@@ -388,7 +404,7 @@ class CacheDb : public BaseDb {
     bool exhausted() override { return !Valid() || !Matches(key_); }
 
     // Whether a range could not be read, the db being open.
-    bool failed() override { return failed_; }
+    bool failed() override { return !lifetime_.expired() && failed_; }
 
    private:
     bool Matches(std::string_view key) const {
@@ -432,6 +448,8 @@ class CacheDb : public BaseDb {
     // Whether the accessor is on a record, after re-seeking if its position
     // may be stale.
     bool Valid() {
+      if (lifetime_.expired())
+        return false;
       if (chunk_
               ? generation_ != db_->generation_ || version_ != chunk_->version
               : retry_)
@@ -470,6 +488,7 @@ class CacheDb : public BaseDb {
     }
 
     CacheDb* db_;
+    weak<Lifetime> lifetime_;
     bool metadata_;           // a query of all metadata
     Chunk* chunk_ = nullptr;  // pinned; nullptr when not on a record
     size_t generation_ = 0;   // cache generation when chunk_ was pinned
@@ -701,6 +720,7 @@ class CacheDb : public BaseDb {
     dropped_.clear();
   }
 
+  an<Lifetime> lifetime_ = New<Lifetime>();
   vector<the<Chunk>> chunks_;          // sorted by lo
   vector<the<Chunk>> dropped_;         // dropped while accessors are on them
   boost::intrusive::list<Chunk> lru_;  // front: most recently used
