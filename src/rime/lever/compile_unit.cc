@@ -245,6 +245,12 @@ bool CompileScheduler::RunUnit(const CompileUnit& unit) {
 
 std::optional<CompileScheduler::Result> CompileScheduler::Run(
     const CompileGraph& graph) {
+  return Run(graph, nullptr);
+}
+
+std::optional<CompileScheduler::Result> CompileScheduler::Run(
+    const CompileGraph& graph,
+    set<string>* succeeded) {
   const size_t count = graph.size();
   if (count == 0) {
     return Result{};
@@ -313,6 +319,15 @@ std::optional<CompileScheduler::Result> CompileScheduler::Run(
   }
 
   Result result{};
+  auto record = [&](size_t index, bool ok) {
+    if (ok) {
+      ++result.success;
+      if (succeeded)
+        succeeded->insert(graph.unit(index).id());
+    } else {
+      ++result.failure;
+    }
+  };
 #ifdef RIME_NO_THREADING
   deque<size_t> ready;
   for (size_t i = 0; i < count; ++i) {
@@ -323,11 +338,7 @@ std::optional<CompileScheduler::Result> CompileScheduler::Run(
   while (!ready.empty()) {
     size_t i = ready.front();
     ready.pop_front();
-    if (RunUnit(graph.unit(i))) {
-      ++result.success;
-    } else {
-      ++result.failure;
-    }
+    record(i, RunUnit(graph.unit(i)));
     for (size_t successor : successors[i]) {
       if (--indegree[successor] == 0) {
         ready.push_back(successor);
@@ -385,11 +396,7 @@ std::optional<CompileScheduler::Result> CompileScheduler::Run(
   size_t in_flight = 0;
   uint64_t in_flight_memory = 0;
   auto finish_unit = [&](size_t index, bool ok) {
-    if (ok) {
-      ++result.success;
-    } else {
-      ++result.failure;
-    }
+    record(index, ok);
     ++processed;
     for (size_t successor : successors[index]) {
       if (--indegree[successor] == 0) {

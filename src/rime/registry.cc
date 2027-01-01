@@ -44,6 +44,16 @@ ComponentBase* Registry::Find(const string& name) {
   return nullptr;
 }
 
+vector<string> Registry::FindNamesWithPrefix(const string& prefix) const {
+  vector<string> names;
+  for (auto it = map_.lower_bound(prefix);
+       it != map_.end() && it->first.compare(0, prefix.size(), prefix) == 0;
+       ++it) {
+    names.push_back(it->first);
+  }
+  return names;
+}
+
 Registry& Registry::instance() {
   static the<Registry> s_instance;
   if (!s_instance) {

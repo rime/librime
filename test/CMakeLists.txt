@@ -35,3 +35,14 @@ add_dependencies(rime_test rime_test_data)
 add_test(NAME rime_test
   COMMAND rime_test
   WORKING_DIRECTORY ${rime_test_output_dir})
+
+# Exercise the deployer-only module list without the global engine/test setup.
+add_executable(schema_deployment_test deployment/schema_deployment_test.cc)
+target_link_libraries(schema_deployment_test PRIVATE ${rime_library}
+  ${rime_levers_library} ${rime_gtest_target})
+rime_setup_executable(schema_deployment_test ${rime_test_output_dir})
+if(BUILD_SHARED_LIBS)
+  target_compile_definitions(schema_deployment_test PRIVATE RIME_IMPORTS)
+endif()
+add_test(NAME schema_deployment_test COMMAND schema_deployment_test
+  WORKING_DIRECTORY ${rime_test_output_dir})

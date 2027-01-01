@@ -106,6 +106,8 @@ class RIME_DLL CompileScheduler {
   };
   // Returns nullopt if the graph contains a cycle; unit failures are counted.
   std::optional<Result> Run(const CompileGraph& graph);
+  // Also collects the IDs of successful units on the calling thread.
+  std::optional<Result> Run(const CompileGraph& graph, set<string>* succeeded);
 
  private:
   bool RunUnit(const CompileUnit& unit);

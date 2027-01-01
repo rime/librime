@@ -19,6 +19,7 @@ class Registry {
   using ComponentMap = map<string, ComponentBase*>;
 
   RIME_DLL ComponentBase* Find(const string& name);
+  RIME_DLL vector<string> FindNamesWithPrefix(const string& prefix) const;
   RIME_DLL void Register(const string& name, ComponentBase* component);
   RIME_DLL void Unregister(const string& name);
   void Clear();
