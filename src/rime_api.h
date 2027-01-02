@@ -558,6 +558,10 @@ typedef struct RIME_FLAVORED(rime_api_t) {
 
   //! route log records to a handler; NULL restores the built-in backend
   void (*set_log_handler)(RimeLogHandler handler, void* user_data);
+
+  //! save a modified config to disk
+  //! Returns False if there is nothing to write or saving fails
+  Bool (*config_save)(RimeConfig* config);
 } RIME_FLAVORED(RimeApi);
 
 //! API entry
