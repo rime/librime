@@ -591,6 +591,12 @@ RIME_DEPRECATED Bool RimeConfigClose(RimeConfig* config) {
   return True;
 }
 
+static Bool RimeConfigSave(RimeConfig* config) {
+  if (!config || !config->ptr)
+    return False;
+  return Bool(reinterpret_cast<Config*>(config->ptr)->Save());
+}
+
 RIME_DEPRECATED Bool RimeConfigGetBool(RimeConfig* config,
                                        const char* key,
                                        Bool* value) {
@@ -1284,6 +1290,7 @@ RIME_API RIME_FLAVORED(RimeApi) * RIME_FLAVORED(rime_get_api)() {
     s_api.get_candidate_preview = &RimeGetCandidatePreview;
     s_api.free_candidate_preview = &RimeFreeCandidatePreview;
     s_api.set_log_handler = &RimeSetLogHandler;
+    s_api.config_save = &RimeConfigSave;
   }
   return &s_api;
 }
